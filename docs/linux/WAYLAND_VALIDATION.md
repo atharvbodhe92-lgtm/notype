@@ -3,6 +3,11 @@
 Goal: a reliable Ubuntu GNOME Wayland release. This is a development build, not
 production approval or a zero-error guarantee. All source changes remain local.
 
+> **Update:** the missing shortcut events were traced to GNOME Shell omitting
+> `Deactivated` when a modifier is released first. Hold and toggle now pass on a
+> private headless GNOME Shell 50.1. See "GNOME Wayland shortcut and insertion
+> follow-up" in STATUS.md; the text below records the earlier investigation.
+
 ## Verified on the development host
 
 Host: Ubuntu 26.04.1, GNOME Wayland; xdg-desktop-portal 1.21.1,

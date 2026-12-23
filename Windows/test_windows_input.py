@@ -4,7 +4,8 @@ import unittest
 from unittest.mock import patch
 
 import windows_input
-from windows_input import KeyboardHook, NativeField, Shortcut, get_shortcuts, replace_native, type_text, unicode_inputs
+from windows_input import (KeyboardHook, NativeField, Shortcut, get_shortcuts, native_char_bounds,
+                           normalize_native_newlines, replace_native, type_text, unicode_inputs)
 from settings import Settings
 
 
@@ -89,6 +90,31 @@ class InputTests(unittest.TestCase):
         original = NativeField(10, 20, (1, 3), "before")
         field.side_effect = [(original, "ABCD"), (NativeField(10, 20, (2, 2), "after"), "AXD")]
         self.assertTrue(replace_native((1, 10), original, "X"))
+        send.assert_called_once()
+
+    def test_native_char_bounds_and_newline_normalization(self):
+        # Classic Edit counts CRLF as 2 UTF-16 units and surrogate pairs as 2.
+        self.assertEqual(native_char_bounds("a\r\n😀b", (3, 5), richedit=False), (3, 4))
+        self.assertEqual(native_char_bounds("a\r\n😀b", (5, 6), richedit=False), (4, 5))
+        # RichEdit counts CRLF as 1 unit and surrogate pairs as 2.
+        self.assertEqual(native_char_bounds("a\r\n😀\r\nb", (5, 6), richedit=True), (6, 7))
+        # Select All in RichEdit can report ctrl_len + 1 for its trailing EOP.
+        self.assertEqual(native_char_bounds("a\r\n😀\r\nb", (0, 7), richedit=True), (0, 7))
+        # Mid-surrogate or out-of-range offsets are rejected safely.
+        self.assertIsNone(native_char_bounds("a😀b", (2, 3), richedit=True))
+        self.assertIsNone(native_char_bounds("ab", (3, 3), richedit=False))
+        self.assertEqual(normalize_native_newlines("a\nb\rc\r\nd", richedit=True), "a\r\nb\r\nc\r\nd")
+        self.assertEqual(normalize_native_newlines("a\nb\rc\r\nd", richedit=False), "a\nb\rc\r\nd")
+
+    @patch("windows_input.send_message")
+    @patch("windows_input.native_field")
+    def test_background_edit_richedit_verifies_crlf_normalization(self, field, send):
+        original = NativeField(10, 20, (5, 6), "before", richedit=True)
+        field.side_effect = [
+            (original, "a\r\n😀\r\nb"),
+            (NativeField(10, 20, (16, 16), "after", richedit=True), "a\r\n😀\r\nline1\r\nline2"),
+        ]
+        self.assertTrue(replace_native((1, 10), original, "line1\nline2"))
         send.assert_called_once()
 
 

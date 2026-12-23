@@ -87,6 +87,20 @@ Snapshots remain local and are not provider context. RPCs have finite deadlines.
 There is no atomic compare-and-insert API; a late write or concurrent target change
 is a documented remaining risk. No cross-window original-field delivery is claimed.
 
+`shortcuts::KeyTracker` sits between the portal and the recording state. GNOME Shell
+50 sends `Deactivated` only if the main key is released before every modifier, and
+repeats `Activated` at the keyboard repeat rate while a shortcut is held. The tracker
+uses event timestamps and the desktop's repeat settings to emit one press and one
+release per physical press: activations that match the repeat pattern are ignored, and
+a release is inferred when expected repeats stop. Without known repeat settings
+nothing is inferred until a repeat stream has been observed. All portal signals share
+one stream, so a queued press cannot overtake an earlier release.
+
+`paste.rs` is the consent-based fallback for fields without EditableText, which
+Chromium never implements. RemoteDesktop supplies Ctrl+V and its Clipboard companion
+supplies the text, because GNOME silently ignores clipboard changes from an unfocused
+Wayland client. A session is opened per result with a stored restore token.
+
 `tray.rs` implements StatusNotifierItem and dbusmenu using the existing zbus dependency.
 GTK owns a GApplication hold for optional close-to-background, explicit Quit cleanup,
 and launcher reopen. Native notification banners provide recording/progress and

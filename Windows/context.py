@@ -8,7 +8,8 @@ import io
 import threading
 
 from provider import TEXT_ONLY_MODELS, ProviderError, summarize_context
-from windows_input import NativeField, activate_window, focused_target, native_field, native_password, user32, window_metadata
+from windows_input import (NativeField, activate_window, focused_target, native_char_bounds,
+                           native_field, native_password, user32, window_metadata)
 
 
 FIELD_LIMIT = 20_000
@@ -49,10 +50,11 @@ def capture(target, context=False, edit=False, original=False, retain_control=Fa
     if native_password(target):
         return Snapshot(target, password=True)
     native = native_field(target) if original or edit or context else None
+    native_bounds = native_char_bounds(native[1], native[0].selection, native[0].richedit) if native else None
     selected_native = ""
-    if native and edit:
-        start, end = native[0].selection
-        selected_native = native[1].encode("utf-16-le")[start * 2:end * 2].decode("utf-16-le", errors="replace")
+    if native and edit and native_bounds is not None:
+        start, end = native_bounds
+        selected_native = native[1][start:end]
         if len(selected_native) > 8000:
             selected_native = ""
     try:
@@ -89,8 +91,8 @@ def capture(target, context=False, edit=False, original=False, retain_control=Fa
                             if context:
                                 nearby = local_text
                 if context:
-                    if not nearby and native:
-                        start = native[0].selection[0]
+                    if not nearby and native and native_bounds is not None:
+                        start = native_bounds[0]
                         nearby = native[1][max(0, start - 800):start + 800]
                     app, title = window_metadata(target)
                     nearby = f"Application: {app}\nWindow: {title}\nField: {control.Name[:200]}\nNearby text: {nearby}"

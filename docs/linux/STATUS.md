@@ -76,6 +76,7 @@ screen/provider-context capture. Local field reads require insertion opt-in. The
 
 ## Partial, unsupported and known limitations
 
+- A held shortcut whose release GNOME drops stops about 0.4 s late, or up to 0.85 s after the press for very short holds. Pressing another key while holding can end the hold early, because the repeats stop.
 - Insertion depends on target accessibility; Brave, Qt, terminals, Electron and real GNOME/KDE need checks. Cross-window original-field delivery, automatic selection/replacement, clipboard preservation, AI context capture, screenshots and login autostart are absent.
 - AT-SPI cannot atomically compare and write. Focus/text changes can race the final RPC; a timed-out write may still complete. Ambiguous writes are retained, never retried.
 - Indicator requires a StatusNotifier host; watcher restart recovery is pending. Reopen via launcher without a tray. Banners follow desktop duration/DND; no permanent waveform overlay.
@@ -145,6 +146,25 @@ Root `make check` remains required on macOS before merge. `git diff --check` app
 on Linux. Local loopback tests require socket access in restricted sandboxes.
 
 ## Verification results
+
+### GNOME Wayland shortcut and insertion follow-up
+
+Run against the installed GNOME Shell 50.1, xdg-desktop-portal 1.21.1 and
+xdg-desktop-portal-gnome 50.0 in a private headless session (own HOME, runtime
+directory and buses, compositor-level synthetic keys, synthetic microphone, loopback
+mock provider). This supersedes older statements here that shortcut delivery is
+unverified. It is not a physical-keyboard test.
+
+- Releasing a modifier first loses `Deactivated`. The previous build then stayed in
+  Recording for both hold and toggle; the current build stops exactly once.
+- GNOME Text Editor and Firefox: direct insertion verified. Firefox applies edits
+  asynchronously, so read-back now waits instead of checking once.
+- Chrome 159 with `--force-renderer-accessibility`: textarea, input and
+  contenteditable pasted and verified; password field and moved focus refused, with
+  the result on the clipboard only. Without the flag: unverified paste mode works.
+- Pending: physical keyboard and microphone, live google.com, Electron editors, KDE.
+
+### Earlier results
 
 - Full debug desktop build: passed.
 - Full desktop static check, formatting and Clippy with warnings denied: passed.

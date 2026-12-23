@@ -41,9 +41,10 @@ For supported destination applications, enable **Automatically insert into suppo
 focused text fields** in Settings and Save. Enable global shortcuts, focus the text
 field, then dictate using the shortcut. Keep its text, cursor and focus unchanged
 until completion. Notype checks the field and verifies the inserted text. Passwords,
-selections, fields over 32 KB, unsupported apps and changed targets fall back to a
-retained result and explicit Copy. Browser accessibility support varies; Brave is
-not yet verified. Do not retry an unconfirmed insertion before checking the target.
+selections, fields over 32 KB, terminals and changed targets are skipped and the result
+is retained. Chrome and Electron apps cannot be written to directly: authorize **portal
+paste** in Settings for those. Requirements per application are listed in
+[Installation](../docs/linux/INSTALLATION.md). Do not retry an unconfirmed insertion before checking the target.
 
 Closing the main window keeps the app running by default. Reopen from the launcher
 or tray; **Quit** exits and releases capture/shortcuts. The tray needs a compatible
@@ -65,7 +66,8 @@ editing instruction; the result is reviewed and copied manually. Optional contex
 is also manually supplied. Opt-in insertion reads the focused field locally for
 change detection, never for provider context; it neither saves nor uploads that
 field. No screenshots are captured. A live default-microphone frame check and GNOME binding approval have
-passed on the development host; physical shortcut delivery remains unverified.
+passed on the development host. Shortcut delivery is verified with compositor-level
+synthetic keys on GNOME 50, not yet with a physical keyboard.
 Synthetic Unicode insertion into a separate real GTK application passed on nested
 Weston Wayland with a private accessibility bus. This does not certify Brave or GNOME.
 

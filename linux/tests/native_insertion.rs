@@ -218,7 +218,10 @@ fn real_gtk_accessibility_insertion() {
             );
             let ticket = integration.prepare().expect("Real GTK focus event");
             let delivery = tokio::task::spawn_blocking(move || {
-                ticket.deliver(" café 🦀".into(), Arc::new(AtomicBool::new(false)))
+                ticket
+                    .deliver(" café 🦀".into(), Arc::new(AtomicBool::new(false)), None)
+                    .0
+                    .delivery
             })
             .await
             .unwrap();

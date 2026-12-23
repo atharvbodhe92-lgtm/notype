@@ -40,6 +40,7 @@ fn shortcuts(require_key_events: bool) -> Result<(), &'static str> {
         runtime.block_on(portal::run(
             "CTRL+ALT+space",
             "CTRL+ALT+SHIFT+space",
+            notype_linux::shortcuts::Autorepeat::Unknown,
             cancelled,
             move |notice| {
                 let _ = send.send(notice);

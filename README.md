@@ -290,9 +290,11 @@ Notype does keep a local Run Log on your Mac, in Application Support, with up to
 Notype now runs on three platforms thanks to its contributors:
 
 - [@SidhCodez](https://github.com/SidhCodez): the native Linux client
-- [@kartavyaxdd](https://github.com/kartavyaxdd): the Windows client
-- [@rittikraushan](https://github.com/rittikraushan): fixed `<think>` handling in the Windows client so reasoning never leaks into your text
+- [@kartavyaxdd](https://github.com/kartavyaxdd): the Windows client and its notch overlay
+- [@rittikraushan](https://github.com/rittikraushan): fixed `<think>` handling and RichEdit text offsets in the Windows client
 - [@aspire488](https://github.com/aspire488): documented what the local Run Log keeps
+- [@Niral-09](https://github.com/Niral-09): fixed shortcuts and text insertion on GNOME Wayland
+- [@Ritik-infinity](https://github.com/Ritik-infinity): made the website's mobile menu keyboard and screen-reader friendly
 
 Testing the Linux and Windows previews on real machines is especially welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to set up, build, test and open a pull request.
 

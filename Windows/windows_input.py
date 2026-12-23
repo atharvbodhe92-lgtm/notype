@@ -5,6 +5,7 @@ from ctypes import wintypes as wt
 import hashlib
 import os
 from pathlib import PureWindowsPath
+import re
 import sys
 import threading
 from dataclasses import dataclass
@@ -102,13 +103,17 @@ def focused_target():
     return None
 
 
+RICHEDIT_CLASSES = ("richedit20w", "richedit50w", "richeditd2dpt")
+NATIVE_EDIT_CLASSES = ("edit", *RICHEDIT_CLASSES)
+
+
 def native_password(target):
     if not target:
         return False
     handle = target[1]
     name = ct.create_unicode_buffer(128)
-    return bool(user32.GetClassNameW(handle, name, len(name)) and name.value.lower() in (
-        "edit", "richedit20w", "richedit50w", "richeditd2dpt") and user32.GetWindowLongW(handle, -16) & 0x0020)
+    return bool(user32.GetClassNameW(handle, name, len(name)) and name.value.lower() in NATIVE_EDIT_CLASSES
+                and user32.GetWindowLongW(handle, -16) & 0x0020)
 
 
 def modifiers_released():
@@ -344,6 +349,41 @@ class NativeField:
     process: int
     selection: tuple
     digest: str
+    richedit: bool = False
+
+
+def native_char_bounds(text, selection, richedit=False):
+    """Map EM_GETSEL offsets to Python string indices (start, end), or None if invalid."""
+    start, end = selection
+    if start < 0 or end < start:
+        return None
+    mapping = {}
+    index = 0
+    control_pos = 0
+    length = len(text)
+    while index < length:
+        mapping[control_pos] = index
+        if richedit and text[index] == "\r" and index + 1 < length and text[index + 1] == "\n":
+            index += 2
+            control_pos += 1
+        else:
+            unit_width = 2 if ord(text[index]) > 0xFFFF else 1
+            index += 1
+            control_pos += unit_width
+    mapping[control_pos] = length
+    if richedit:
+        # RichEdit Select All (EM_SETSEL 0, -1) includes an implicit trailing EOP unit.
+        mapping[control_pos + 1] = length
+    if start not in mapping or end not in mapping:
+        return None
+    return mapping[start], mapping[end]
+
+
+def normalize_native_newlines(text, richedit=False):
+    """Match RichEdit's CRLF normalization when verifying EM_REPLACESEL."""
+    if richedit:
+        return re.sub(r"\r\n|\r|\n", "\r\n", text)
+    return text
 
 
 def send_message(handle, message, wparam=0, lparam=0):
@@ -363,7 +403,8 @@ def native_field(target):
     if (not user32.IsWindow(handle) or not user32.GetClassNameW(handle, name, len(name))
             or not user32.GetWindowThreadProcessId(handle, ct.byref(process))):
         return None
-    if name.value.lower() not in ("edit", "richedit20w", "richedit50w", "richeditd2dpt"):
+    class_name = name.value.lower()
+    if class_name not in NATIVE_EDIT_CLASSES:
         return None
     if user32.GetWindowLongW(handle, -16) & (0x0020 | 0x0800):  # ES_PASSWORD, ES_READONLY
         return None
@@ -377,7 +418,7 @@ def native_field(target):
         send_message(handle, 0x00B0, ct.addressof(start), ct.addressof(end))  # EM_GETSEL
         text = contents.value
         digest = hashlib.sha256(text.encode("utf-16-le")).hexdigest()
-        return NativeField(handle, process.value, (start.value, end.value), digest), text
+        return NativeField(handle, process.value, (start.value, end.value), digest, class_name in RICHEDIT_CLASSES), text
     except (OSError, UnicodeError):
         return None
 
@@ -389,9 +430,12 @@ def replace_native(target, original, text):
     current = native_field(target)
     if not current or current[0] != original:
         return False
-    content = current[1].encode("utf-16-le")
-    start, end = original.selection
-    expected = content[:start * 2] + text.encode("utf-16-le") + content[end * 2:]
+    bounds = native_char_bounds(current[1], original.selection, original.richedit)
+    if bounds is None:
+        return False
+    start, end = bounds
+    inserted = normalize_native_newlines(text, original.richedit)
+    expected = (current[1][:start] + inserted + current[1][end:]).encode("utf-16-le")
     buffer = ct.create_unicode_buffer(text)
     try:
         send_message(original.handle, 0x00C2, 1, ct.addressof(buffer))  # EM_REPLACESEL, undoable

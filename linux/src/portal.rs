@@ -1,6 +1,10 @@
 //! GlobalShortcuts with a dedicated D-Bus connection per registration. Dropping an
 //! attempt cannot leave another attempt's session or listeners alive.
-use crate::shortcuts::Event;
+use crate::{
+    config::{DEFAULT_HOLD, DEFAULT_TOGGLE},
+    diag,
+    shortcuts::{Autorepeat, Event, KeyTracker, Shortcut},
+};
 use futures_util::StreamExt;
 use std::{collections::HashMap, time::Duration};
 use tokio::sync::oneshot;
@@ -11,12 +15,12 @@ use zbus::{
 
 static SESSION_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-const DEST: &str = "org.freedesktop.portal.Desktop";
-const PATH: &str = "/org/freedesktop/portal/desktop";
+pub(crate) const DEST: &str = "org.freedesktop.portal.Desktop";
+pub(crate) const PATH: &str = "/org/freedesktop/portal/desktop";
 const INTERFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
 pub const APP_ID: &str = "so.notype.linux";
-type Dict = HashMap<String, OwnedVariant>;
-type Shortcut = (String, Dict);
+pub(crate) type Dict = HashMap<String, OwnedVariant>;
+type Entry = (String, Dict);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bindings {
@@ -90,10 +94,41 @@ impl Default for Timeouts {
         }
     }
 }
-fn value(s: &str) -> OwnedVariant {
+pub(crate) fn value(s: &str) -> OwnedVariant {
     Variant::from(s).try_to_owned().expect("string is owned")
 }
-fn bindings(shortcuts: Vec<Shortcut>) -> Result<Bindings, Failure> {
+/// Portal shortcut IDs. GNOME stores the approved keys per ID and silently ignores a
+/// new preferred trigger for an ID it knows, so a changed preference needs a new ID to
+/// be offered for approval. Defaults keep the plain IDs and their existing approval.
+struct Ids {
+    hold: String,
+    toggle: String,
+}
+impl Ids {
+    fn new(hold: &str, toggle: &str) -> Self {
+        let id = |name: &str, trigger: &str, default: &str| {
+            if trigger == default {
+                name.to_owned()
+            } else {
+                format!("{name}-{trigger}")
+            }
+        };
+        Self {
+            hold: id("hold", hold, DEFAULT_HOLD),
+            toggle: id("toggle", toggle, DEFAULT_TOGGLE),
+        }
+    }
+    fn shortcut(&self, id: &str) -> Option<Shortcut> {
+        if id == self.hold {
+            Some(Shortcut::Hold)
+        } else if id == self.toggle {
+            Some(Shortcut::Toggle)
+        } else {
+            None
+        }
+    }
+}
+fn bindings(ids: &Ids, shortcuts: Vec<Entry>) -> Result<Bindings, Failure> {
     let mut hold = None;
     let mut toggle = None;
     for (id, info) in shortcuts {
@@ -103,9 +138,9 @@ fn bindings(shortcuts: Vec<Shortcut>) -> Result<Bindings, Failure> {
             .filter(|s| !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
             .ok_or(Failure::InvalidBindings)?
             .to_owned();
-        match id.as_str() {
-            "hold" if hold.is_none() => hold = Some(description),
-            "toggle" if toggle.is_none() => toggle = Some(description),
+        match ids.shortcut(&id) {
+            Some(Shortcut::Hold) if hold.is_none() => hold = Some(description),
+            Some(Shortcut::Toggle) if toggle.is_none() => toggle = Some(description),
             _ => return Err(Failure::InvalidBindings),
         }
     }
@@ -118,14 +153,19 @@ fn bindings(shortcuts: Vec<Shortcut>) -> Result<Bindings, Failure> {
     }
     Ok(result)
 }
-async fn proxy<'a>(
+pub(crate) async fn proxy<'a>(
     connection: &'a Connection,
     path: &'a str,
     interface: &'a str,
 ) -> zbus::Result<Proxy<'a>> {
     Proxy::new(connection, DEST, path, interface).await
 }
-async fn close_path(connection: &Connection, path: &str, interface: &str, timeout: Duration) {
+pub(crate) async fn close_path(
+    connection: &Connection,
+    path: &str,
+    interface: &str,
+    timeout: Duration,
+) {
     let _ = tokio::time::timeout(timeout, async {
         if let Ok(p) = proxy(connection, path, interface).await {
             let _: zbus::Result<()> = p.call("Close", &()).await;
@@ -133,7 +173,7 @@ async fn close_path(connection: &Connection, path: &str, interface: &str, timeou
     })
     .await;
 }
-async fn response(
+pub(crate) async fn response(
     stream: &mut zbus::proxy::SignalStream<'_>,
     rejected: Failure,
 ) -> Result<Dict, Failure> {
@@ -151,7 +191,7 @@ async fn response(
     Ok(results)
 }
 
-async fn register_host(connection: &Connection) -> Result<(), Failure> {
+pub(crate) async fn register_host(connection: &Connection) -> Result<(), Failure> {
     // Flatpak gets its identity from the sandbox. Native builds must associate
     // this dedicated connection before any portal request (not GTK's connection).
     if std::path::Path::new("/.flatpak-info").exists() {
@@ -181,11 +221,70 @@ async fn register_host(connection: &Connection) -> Result<(), Failure> {
     }
 }
 
+enum Received {
+    Events(Vec<Event>),
+    Bindings(Bindings),
+}
+fn portal_signal(
+    signal: &zbus::Message,
+    session: &str,
+    ids: &Ids,
+    keys: &mut KeyTracker,
+    now: u64,
+) -> Result<Received, Failure> {
+    let header = signal.header();
+    let member = header.member().map(|m| m.as_str()).unwrap_or_default();
+    let ignored = Ok(Received::Events(vec![]));
+    match member {
+        "ShortcutsChanged" => {
+            let (path, shortcuts): (OwnedObjectPath, Vec<Entry>) = signal
+                .body()
+                .deserialize()
+                .map_err(|_| Failure::InvalidBindings)?;
+            if path.as_str() != session {
+                return ignored;
+            }
+            let bindings = bindings(ids, shortcuts)?;
+            diag!(
+                "portal",
+                "bindings changed hold={:?} toggle={:?}",
+                bindings.hold,
+                bindings.toggle
+            );
+            Ok(Received::Bindings(bindings))
+        }
+        "Activated" | "Deactivated" => {
+            let (path, id, stamp, _): (OwnedObjectPath, String, u64, Dict) = signal
+                .body()
+                .deserialize()
+                .map_err(|_| Failure::InvalidEvent)?;
+            if path.as_str() != session {
+                return ignored;
+            }
+            let Some(shortcut) = ids.shortcut(&id) else {
+                return ignored;
+            };
+            let events = if member == "Activated" {
+                keys.activated(shortcut, stamp, now)
+            } else {
+                keys.deactivated(shortcut)
+            };
+            diag!(
+                "portal",
+                "{member} id={id} stamp={stamp} session={session} -> {events:?}"
+            );
+            Ok(Received::Events(events))
+        }
+        _ => ignored,
+    }
+}
+
 /// The connection is always closed, including cancellation during CreateSession.
 /// Public to permit protocol tests against a private, synthetic portal service.
 pub async fn run(
     hold: &str,
     toggle: &str,
+    autorepeat: Autorepeat,
     mut cancel: oneshot::Receiver<()>,
     notify: impl Fn(Notice),
     timeouts: Timeouts,
@@ -215,6 +314,7 @@ pub async fn run(
     let session_path = format!("/org/freedesktop/portal/desktop/session/{sender}/notype");
     let create_path = format!("/org/freedesktop/portal/desktop/request/{sender}/create");
     let bind_path = format!("/org/freedesktop/portal/desktop/request/{sender}/bind");
+    let ids = Ids::new(hold, toggle);
     let work = async {
         notify(Notice::Progress(Stage::Identity));
         register_host(&connection).await?;
@@ -269,6 +369,10 @@ pub async fn run(
         {
             return Err(Failure::Unavailable);
         }
+        diag!(
+            "portal",
+            "session created path={session_path} version={version} {autorepeat:?}"
+        );
         let session = proxy(&connection, &session_path, "org.freedesktop.portal.Session")
             .await
             .map_err(|_| Failure::Unavailable)?;
@@ -276,16 +380,10 @@ pub async fn run(
             .receive_signal("Closed")
             .await
             .map_err(|_| Failure::Unavailable)?;
-        let activated = p
-            .receive_signal("Activated")
-            .await
-            .map_err(|_| Failure::Unavailable)?;
-        let deactivated = p
-            .receive_signal("Deactivated")
-            .await
-            .map_err(|_| Failure::Unavailable)?;
-        let changed = p
-            .receive_signal("ShortcutsChanged")
+        // One stream for every portal signal. Separate streams would let a queued
+        // press overtake the release that precedes it. Subscribed before binding.
+        let signals = p
+            .receive_all_signals()
             .await
             .map_err(|_| Failure::Unavailable)?;
         let bind = proxy(&connection, &bind_path, "org.freedesktop.portal.Request")
@@ -297,14 +395,14 @@ pub async fn run(
             .map_err(|_| Failure::Unavailable)?;
         let shortcuts = vec![
             (
-                "hold",
+                ids.hold.as_str(),
                 Dict::from([
                     ("description".into(), value("Hold to dictate")),
                     ("preferred_trigger".into(), value(hold)),
                 ]),
             ),
             (
-                "toggle",
+                ids.toggle.as_str(),
                 Dict::from([
                     ("description".into(), value("Toggle dictation")),
                     ("preferred_trigger".into(), value(toggle)),
@@ -330,13 +428,20 @@ pub async fn run(
             return Err(Failure::Unavailable);
         }
         let mut results = response(&mut bound, Failure::Binding).await?;
-        let approved: Vec<Shortcut> = results
+        let approved: Vec<Entry> = results
             .remove("shortcuts")
             .ok_or(Failure::InvalidBindings)?
             .try_into()
             .map_err(|_| Failure::InvalidBindings)?;
-        notify(Notice::Ready(bindings(approved)?));
-        Ok::<_, Failure>((p, session, closed, activated, deactivated, changed, owner))
+        let approved = bindings(&ids, approved)?;
+        diag!(
+            "portal",
+            "bound hold={:?} toggle={:?}",
+            approved.hold,
+            approved.toggle
+        );
+        notify(Notice::Ready(approved));
+        Ok::<_, Failure>((p, session, closed, signals, owner))
     };
     // A deadline covers both CreateSession and BindShortcuts, including all bus
     // calls. Cancellation drops their futures before the best-effort Close calls.
@@ -349,38 +454,40 @@ pub async fn run(
     if let Some(result) = registered {
         match result {
             Err(error) => failure = Some(error),
-            Ok((
-                _p,
-                _session,
-                mut closed,
-                mut activated,
-                mut deactivated,
-                mut changed,
-                mut owner,
-            )) => {
+            Ok((_p, _session, mut closed, mut signals, mut owner)) => {
+                let origin = tokio::time::Instant::now();
+                let mut keys = KeyTracker::new(autorepeat);
                 let end = loop {
-                    tokio::select! {
+                    let wake = keys.deadline();
+                    let timer = tokio::time::sleep_until(
+                        origin + Duration::from_millis(wake.unwrap_or_default()),
+                    );
+                    // Biased: queued signals are always handled before a deadline.
+                    let events = tokio::select! {
                         biased;
                         _ = &mut cancel => break None,
                         _ = connection.closed() => break Some(Failure::Disconnected),
                         _ = closed.next() => break Some(Failure::Disconnected),
                         _ = owner.next() => break Some(Failure::Disconnected),
-                        signal = changed.next() => {
+                        signal = signals.next() => {
                             let Some(signal) = signal else { break Some(Failure::Disconnected); };
-                            let Ok((path, shortcuts)) = signal.body().deserialize::<(OwnedObjectPath, Vec<Shortcut>)>() else { break Some(Failure::InvalidBindings); };
-                            if path.as_str() != session_path { continue; }
-                            match bindings(shortcuts) { Ok(b) => notify(Notice::Ready(b)), Err(e) => break Some(e) }
+                            let now = origin.elapsed().as_millis() as u64;
+                            match portal_signal(&signal, &session_path, &ids, &mut keys, now) {
+                                Ok(Received::Events(events)) => events,
+                                Ok(Received::Bindings(b)) => { notify(Notice::Ready(b)); continue; }
+                                Err(error) => break Some(error),
+                            }
                         }
-                        signal = activated.next() => {
-                            let Some(signal) = signal else { break Some(Failure::Disconnected); };
-                            let Ok((path, id, _, _)) = signal.body().deserialize::<(OwnedObjectPath, String, u64, Dict)>() else { break Some(Failure::InvalidEvent); };
-                            if path.as_str() == session_path { match id.as_str() { "hold" => notify(Notice::Event(Event::HoldDown)), "toggle" => notify(Notice::Event(Event::ToggleDown)), _ => {} } }
+                        _ = timer, if wake.is_some() => {
+                            let events = keys.expire(origin.elapsed().as_millis() as u64);
+                            if !events.is_empty() {
+                                diag!("portal", "release inferred, repeats stopped: {events:?}");
+                            }
+                            events
                         }
-                        signal = deactivated.next() => {
-                            let Some(signal) = signal else { break Some(Failure::Disconnected); };
-                            let Ok((path, id, _, _)) = signal.body().deserialize::<(OwnedObjectPath, String, u64, Dict)>() else { break Some(Failure::InvalidEvent); };
-                            if path.as_str() == session_path { match id.as_str() { "hold" => notify(Notice::Event(Event::HoldUp)), "toggle" => notify(Notice::Event(Event::ToggleUp)), _ => {} } }
-                        }
+                    };
+                    for event in events {
+                        notify(Notice::Event(event));
                     }
                 };
                 failure = end;
@@ -410,12 +517,14 @@ pub async fn run(
     .await;
     let _ = tokio::time::timeout(timeouts.close, connection.close()).await;
     if let Some(error) = failure {
+        diag!("portal", "session ended: {error:?}");
         notify(Notice::Unavailable(error));
     }
 }
 pub fn start(
     hold: String,
     toggle: String,
+    autorepeat: Autorepeat,
     notify: impl Fn(Notice) + Send + 'static,
 ) -> oneshot::Sender<()> {
     let (stop, cancel) = oneshot::channel();
@@ -424,11 +533,38 @@ pub fn start(
             .enable_all()
             .build()
         {
-            Ok(runtime) => {
-                runtime.block_on(run(&hold, &toggle, cancel, notify, Timeouts::default()))
-            }
+            Ok(runtime) => runtime.block_on(run(
+                &hold,
+                &toggle,
+                autorepeat,
+                cancel,
+                notify,
+                Timeouts::default(),
+            )),
             Err(_) => notify(Notice::Unavailable(Failure::Unavailable)),
         }
     });
     stop
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn entry(id: &str, keys: &str) -> Entry {
+        let info = Dict::from([("trigger_description".into(), value(keys))]);
+        (id.to_owned(), info)
+    }
+    #[test]
+    fn changed_preferences_get_new_ids_and_defaults_keep_theirs() {
+        let ids = Ids::new(DEFAULT_HOLD, DEFAULT_TOGGLE);
+        assert_eq!((ids.hold.as_str(), ids.toggle.as_str()), ("hold", "toggle"));
+        let ids = Ids::new("F9", DEFAULT_TOGGLE);
+        assert_eq!(ids.shortcut("hold-F9"), Some(Shortcut::Hold));
+        assert_eq!(ids.shortcut("hold"), None);
+        let bound = bindings(
+            &ids,
+            vec![entry("hold-F9", "Press F9"), entry("toggle", "T")],
+        );
+        assert_eq!(bound.unwrap().hold, "Press F9");
+    }
 }
