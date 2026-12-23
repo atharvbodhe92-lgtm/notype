@@ -1,7 +1,10 @@
+import ctypes as ct
+import queue
 import unittest
 from unittest.mock import patch
 
-from windows_input import NativeField, Shortcut, get_shortcuts, replace_native, type_text, unicode_inputs
+import windows_input
+from windows_input import KeyboardHook, NativeField, Shortcut, get_shortcuts, replace_native, type_text, unicode_inputs
 from settings import Settings
 
 
@@ -29,6 +32,35 @@ class InputTests(unittest.TestCase):
         self.assertTrue(left.matches({0xA2}))
         get_shortcuts(Settings(hold="Right Ctrl", toggle="Left Ctrl"))
         self.assertEqual(Shortcut.parse("F9"), Shortcut(0, 0x78))
+
+    def test_mouse_button_shortcuts(self):
+        self.assertEqual(Shortcut.parse("Mouse 4"), Shortcut(0, 0x05))
+        self.assertEqual(Shortcut.parse("Ctrl+Middle Mouse"), Shortcut(2, 0x04))
+        self.assertTrue(Shortcut.parse("Mouse 5").hook_required)
+        for unsafe in ("Left Mouse", "Right Mouse", "Mouse 1"):
+            with self.assertRaises(ValueError):
+                Shortcut.parse(unsafe)
+
+    @patch("windows_input.focused_target", return_value=(1, 2))
+    @patch("windows_input.user32")
+    def test_mouse_button_is_held_and_withheld_from_other_apps(self, user32, _focus):
+        user32.GetAsyncKeyState.return_value = 0
+        user32.CallNextHookEx.return_value = 0
+        shortcuts, messages = {"hold": Shortcut.parse("Mouse 4")}, queue.Queue()
+        hook = KeyboardHook(shortcuts, messages, shortcuts)
+
+        def send(message, button=1):
+            event = windows_input.LowLevelMouse(data=button << 16)
+            return hook.handle_mouse(0, message, ct.addressof(event))
+        self.assertEqual(send(0x0200), 0)  # Movement passes.
+        self.assertEqual(send(0x020B, 2), 0)  # So do buttons that are not shortcuts.
+        self.assertEqual(send(0x020B), 1)
+        self.assertEqual(messages.get_nowait(), ("hold", (1, 2)))
+        self.assertTrue(shortcuts["hold"].pressed())
+        self.assertEqual(send(0x020C), 1)
+        self.assertFalse(shortcuts["hold"].pressed())
+        self.assertTrue(messages.empty())
+        hook.close()
 
     @patch("windows_input.modifiers_released", return_value=True)
     @patch("windows_input.focused_target", return_value=(3, 4))

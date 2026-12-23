@@ -66,6 +66,9 @@ class Settings:
     insertion_method: str = "Automatic"
     preserve_clipboard: bool = True
     clipboard_history: bool = False
+    smart_format: bool = True
+    learn_corrections: bool = True
+    voice_profile: bool = True
     auto_update_checks: bool = True
     max_audio_mb: int = 24
     prompt_modified: str = ""

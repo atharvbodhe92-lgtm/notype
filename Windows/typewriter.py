@@ -11,12 +11,14 @@ import math
 import queue
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
+from tkinter.font import Font
 import winsound
 
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageTk
 
 from letters import (DEFAULT_STYLE, FLOWERS, FORMATS, INKS, LIMIT, MARGINS, PAPERS, STAMPS, SWIFT_EPOCH,
                      Letter, LetterStore, block_text, export_letter, render_letter, resource_path, ribbon_color)
+from sketch import render_block
 from provider import wav_bytes
 import theme
 from theme import FIELD, GREEN, SANS, TYPE, mix, px
@@ -75,6 +77,7 @@ class TypewriterDesk:
         except (OSError, ValueError, TypeError, AttributeError):
             self.store = None
         self.current = None
+        self.flow = None  # Runs a letter change as a transition.
         self.mini = None
         self.mini_editor = None
         self.mini_revision = 0
@@ -92,6 +95,8 @@ class TypewriterDesk:
         self.feed_timer = None
         self.revision = 0
         self.block_tags = {}
+        self.drawings = {}  # Hidden marker character: (block, picture)
+        self.stop_sketch = None
         self.trash = tk.BooleanVar(value=False)
         self.query = tk.StringVar()
         self.correction = tk.StringVar(value=self.preferences.get("correction", "Erase"))
@@ -153,8 +158,11 @@ class TypewriterDesk:
         self.hint = tk.Label(self.paper, text="Start typing, or use your shortcut and speak.", font=(TYPE, 13),
                              foreground="#8d8577", background=PAPER, cursor="xterm", justify="left")
         self.hint.bind("<Button-1>", lambda _event: self.editor.focus_set())
-        self.editor.bind("<Configure>", lambda event: self.hint.configure(wraplength=max(1, event.width - px(80))))
+        self.editor.bind("<Configure>", self.resized)
         self.editor.tag_configure("struck", overstrike=True)
+        self.editor.tag_configure("marker", elide=True)
+        self.editor.bind("<<Copy>>", lambda _event: self.copy_selection())
+        self.editor.bind("<<Cut>>", lambda _event: self.copy_selection(True))
         self.editor.bind("<<Modified>>", self.modified)
         self.editor.bind("<BackSpace>", self.backspace)
         self.editor.bind("<KeyPress>", lambda _event: self.finish_feed())
@@ -309,7 +317,14 @@ class TypewriterDesk:
                 return
             if note is not self.current:
                 self.flush()
-                self.open(note)
+                self.turn(note)
+
+    def turn(self, note):
+        """Open a letter as a fresh sheet sliding in."""
+        if self.flow:
+            self.flow.run(self.editor.master, lambda: self.open(note))
+        else:
+            self.open(note)
 
     def open(self, note):
         self.finish_feed()
@@ -319,6 +334,7 @@ class TypewriterDesk:
         self.editor.configure(state="normal")
         self.editor.delete("1.0", "end")
         self.block_tags.clear()
+        self.drawings.clear()
         blocks = {block["id"]: block for block in note.blocks}
         for glyph in note.glyphs:
             if glyph.get("block") in blocks:
@@ -338,7 +354,7 @@ class TypewriterDesk:
         try:
             note = self.store.new(self.preferences.get("defaultStyle")) if self.store else Letter()
             self.trash.set(False)
-            self.open(note)
+            self.turn(note)
             self.editor.focus_set()
         except OSError:
             self.error("Could not create a local letter.")
@@ -376,6 +392,7 @@ class TypewriterDesk:
     def modified(self, _event):
         if self.loading or not self.editor.edit_modified():
             return
+        self.match_pictures()
         self.editor.edit_modified(False)
         self.revision += 1
         self.update_hint()
@@ -383,13 +400,86 @@ class TypewriterDesk:
             self.parent.after_cancel(self.pending)
         self.pending = self.parent.after(300, self.flush)
 
-    def add_block(self, block, position):
+    def resized(self, event):
+        self.hint.configure(wraplength=max(1, event.width - px(80)))
+        if self.drawings and event.width != self.drawn_width:
+            self.draw_blocks()
+
+    def picture(self, block, progress=1):
+        self.drawn_width = self.editor.winfo_width()
+        width = max(px(160), self.drawn_width - 2 * int(self.editor.cget("padx")) - px(4))
+        size = max(8, round(Font(font=self.editor.cget("font")).metrics("ascent") * 1.1))
+        font = ImageFont.truetype(str(resource_path("Fonts/SpecialElite-Regular.ttf")), size)
+        return render_block(block, width, font, self.editor.cget("background"), self.editor.cget("foreground"), progress)
+
+    def draw_blocks(self):
+        """Redraw every table and diagram to match the paper, ink and width."""
+        if self.stop_sketch:
+            self.stop_sketch()
+        for marker, (block, _old) in list(self.drawings.items()):
+            photo = ImageTk.PhotoImage(self.picture(block), master=self.editor)
+            if self.shown_as(marker) in self.pictures():
+                self.editor.image_configure(self.shown_as(marker), image=photo)
+            self.drawings[marker] = block, photo
+
+    def shown_as(self, marker):
+        return f"drawing{ord(marker)}"
+
+    def pictures(self):
+        return {name for _kind, name, _index in self.editor.dump("1.0", "end", image=True)}
+
+    def match_pictures(self):
+        """Keep each picture and its hidden marker together through deleting, cutting and undo."""
+        pictures = self.pictures() if self.drawings else ()
+        for marker, (_block, photo) in self.drawings.items():
+            name = self.shown_as(marker)
+            position = self.editor.search(marker, "1.0", "end", elide=True)
+            if position and name not in pictures:
+                if "marker" in self.editor.tag_names(position):  # The picture was deleted.
+                    self.editor.delete(position)
+                else:  # Undo brought the marker back.
+                    self.editor.tag_add("marker", position)
+                    self.editor.image_create(position, image=photo, name=name, align="center")
+            elif name in pictures and not position:
+                self.editor.delete(name)
+
+    def written(self, start, end, editor=None):
+        """Text from an editor, with each table and diagram in words."""
+        text = (editor or self.editor).get(start, end)
+        for marker, (block, _photo) in self.drawings.items():
+            text = text.replace(marker, block_text(block))
+        return text
+
+    def copy_selection(self, cut=False):
+        if self.editor.tag_ranges("sel"):
+            self.editor.clipboard_clear()
+            self.editor.clipboard_append(self.written("sel.first", "sel.last"))
+            if cut and self.editor.cget("state") == "normal":
+                self.editor.delete("sel.first", "sel.last")
+        return "break"
+
+    def add_drawing(self, block, position, sketch):
+        marker = chr(0xE000 + len(self.drawings))
+        photo = ImageTk.PhotoImage(self.picture(block, 0 if sketch else 1), master=self.editor)
+        self.drawings[marker] = block, photo
+        position = self.editor.index(position)
+        self.editor.insert(position, marker, ("marker",))
+        self.editor.image_create(position, image=photo, name=self.shown_as(marker), align="center")
+        if sketch:
+            seconds = 1.6 if block["kind"] == "diagram" else .3 + .14 * (len(block["rows"]) + 1)
+            self.stop_sketch = theme.animate(self.editor, seconds * 1000, lambda progress: photo.paste(self.picture(block, progress)))
+            return round(seconds * 1000)
+        return 0
+
+    def add_block(self, block, position, sketch=False):
+        """Returns how long the block takes to draw itself, in milliseconds."""
+        if block["kind"] != "title":
+            return self.add_drawing(block, position, sketch)
         identifier = "block_" + block["id"]
         self.block_tags[identifier] = block
-        font_size = 14 if block["kind"] == "title" else 11
-        self.editor.tag_configure(identifier, font=("Courier New", font_size, "bold" if block["kind"] == "title" else "normal"),
-                                  spacing1=7, spacing3=7)
+        self.editor.tag_configure(identifier, font=(TYPE, 18), justify="center", underline=True, spacing1=px(8), spacing3=px(10))
         self.editor.insert(position, block_text(block), (identifier,))
+        return 0
 
     def insert_composition(self, pieces, start, end, editor=None):
         if editor is self.mini_editor and editor is not None:
@@ -414,12 +504,12 @@ class TypewriterDesk:
         self.feed_next()
         return True
 
-    def apply_feed(self, action):
+    def apply_feed(self, action, sketch=False):
         kind, data = action
         if kind == "text":
             self.editor.insert("insert", data)
-        else:
-            self.add_block(data, "insert")
+            return 0
+        return self.add_block(data, "insert", sketch)
 
     def feed_next(self):
         self.feed_timer = None
@@ -427,17 +517,19 @@ class TypewriterDesk:
             self.editor.edit_separator()
             self.flush()
             return
-        self.apply_feed(self.feed.pop(0))
+        wait = self.apply_feed(self.feed.pop(0), True)
         self.editor.see("insert")
         self.draw_machine()
         if self.sound.get() and (self.current is None or self.current.soundOn):
             self.sounds.emit()
-        self.feed_timer = self.parent.after(24, self.feed_next)
+        self.feed_timer = self.parent.after(max(24, wait), self.feed_next)
 
     def finish_feed(self):
         if self.feed_timer is not None:
             self.parent.after_cancel(self.feed_timer)
             self.feed_timer = None
+            if self.stop_sketch and self.drawings:
+                self.draw_blocks()  # Finish a half-drawn sketch.
         if self.feed:
             for action in self.feed:
                 self.apply_feed(action)
@@ -464,6 +556,13 @@ class TypewriterDesk:
         while position < len(text):
             if text[position] != "\n" and count >= LIMIT:
                 break
+            if text[position] in self.drawings:
+                block = self.drawings[text[position]][0]
+                glyphs.append({"text": "\ufffc", "struck": False, "jitter": 0, "block": block["id"]})
+                attached.append(block)
+                count += 1
+                position += 1
+                continue
             if position in blocks:
                 finish, block = blocks[position]
                 glyphs.append({"text": "\ufffc", "struck": False, "jitter": 0, "block": block["id"]})
@@ -517,6 +616,9 @@ class TypewriterDesk:
             char = self.editor.get(position, f"{position}+1c")
             if not char:
                 return "break"
+            if char in self.drawings:
+                self.editor.delete(position)
+                return "break"
             if "struck" not in self.editor.tag_names(position):
                 if char in (" ", "\n"):
                     self.editor.delete(position, f"{position}+1c")
@@ -543,6 +645,7 @@ class TypewriterDesk:
                               padx=px(180 * MARGINS.get(style["margin"], 0.16)))
         self.paper.configure(background=paper)
         self.hint.configure(background=paper, foreground=mix(paper, ink, .55), font=(TYPE, int(12 * style["scale"] / 100)))
+        self.draw_blocks()
         self.draw_machine()
         self.count.set(f"{self.current.character_count if self.current else 0} / {LIMIT}")
 

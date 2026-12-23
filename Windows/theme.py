@@ -1,6 +1,7 @@
 """Notype's paper-and-ink look for Tk: palette, ttk styles, shared widgets and motion."""
 
 import ctypes as ct
+from ctypes import wintypes as wt
 import math
 import time
 import tkinter as tk
@@ -24,6 +25,8 @@ SURFACES = {"": CREAM, "Card.": CARD, "Panel.": PANEL}
 SANS, SERIF, TYPE, ICONS = "Figtree", "EB Garamond", "Special Elite", "Segoe MDL2 Assets"
 scale = 1.0
 user32 = ct.WinDLL("user32")
+user32.GetAncestor.argtypes = [wt.HWND, wt.UINT]
+user32.GetAncestor.restype = wt.HWND
 
 
 def enable_dpi():
@@ -39,6 +42,14 @@ def motion_enabled():
     enabled = ct.c_int(1)
     user32.SystemParametersInfoW(0x1042, 0, ct.byref(enabled), 0)  # SPI_GETCLIENTAREAANIMATION
     return bool(enabled.value)
+
+
+def dress(window):
+    """Give a window's title bar Notype's paper color (Windows 11; ignored elsewhere)."""
+    frame = user32.GetAncestor(window.winfo_id(), 2)
+    for attribute, color in ((35, PANEL), (36, INK), (34, LINE)):  # Caption, text and border
+        value = ct.c_int(int.from_bytes(bytes.fromhex(color[1:]), "little"))
+        ct.WinDLL("dwmapi").DwmSetWindowAttribute(wt.HWND(frame), attribute, ct.byref(value), 4)
 
 
 def px(*values):
@@ -111,6 +122,9 @@ def apply(root):
     scale = root.winfo_fpixels("1i") / 96
     root.theme = {}
     root.configure(background=CREAM)
+    root.update_idletasks()
+    dress(root)
+    root.bind_class("Toplevel", "<Map>", lambda event: dress(event.widget), add="+")
     style = ttk.Style(root)
     style.theme_use("clam")
     photos = root.theme.setdefault("photos", [])
@@ -381,7 +395,10 @@ class Card(tk.Canvas):
             if index:
                 self.create_line(side, y, width - side, y, fill=LINE, tags="surface")
             y = row.arrange(y, width, side)
-        height, edge = y + px(6), px(12)
+        self.surface(width, y + px(6))
+
+    def surface(self, width, height):
+        """The card behind its contents."""
         self.create_rectangle(0, 0, width - 1, height - 1, fill=CARD, outline=LINE, tags=("surface", "back"))
         spots = ((0, 0, "nw"), (0, height, "sw"), (width, 0, "ne"), (width, height, "se"))
         for (x, corner_y, anchor), image in zip(spots, self._root().theme["corners"]):
@@ -524,7 +541,8 @@ class Pages(ttk.Frame):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.items, self.current, self.cancel = [], None, None
+        self.items, self.current = [], None
+        self.flow = None  # Runs a page change as a transition.
         self.navigation = None
         self.on_select = lambda page: None
 
@@ -539,17 +557,21 @@ class Pages(ttk.Frame):
         if page is self.current:
             return
         previous, self.current = self.current, page
-        if self.cancel:
-            self.cancel()
         focused = self.focus_get_safe()
         if previous is not None:
             if focused is not None and str(focused).startswith(str(previous) + "."):
                 self.navigation.take_focus()  # A hidden editor must not keep receiving keys or dictation.
-            previous.place_forget()
-        self.on_select(page)
         self.navigation.move(self.tabs().index(page))
-        page.place(x=0, y=px(14), relwidth=1, relheight=1)
-        self.cancel = animate(self, 180, lambda progress: page.place_configure(y=round(px(14) * (1 - progress))))
+
+        def change():
+            if previous is not None:
+                previous.place_forget()
+            self.on_select(page)
+            page.place(x=0, y=0, relwidth=1, relheight=1)
+        if self.flow and previous is not None:
+            self.flow.run(self.master, change, 1 if self.tabs().index(page) > self.tabs().index(previous) else -1)
+        else:
+            change()
 
     def focus_get_safe(self):
         try:
@@ -576,14 +598,14 @@ class Navigation(tk.Canvas):
             (mix(PANEL, INK, .07),), (GREEN,), (GREEN, AMBER, px(2)))]
         self.hover = self.create_image(0, 0, image=self.images[0], anchor="nw", state="hidden")
         self.pill = self.create_image(0, self.tops[0], image=self.images[1], anchor="nw")
-        self.labels = []
+        self.labels, self.pointed = [], None
         for (_page, title, icon), y in zip(pages.items, self.tops):
             middle = y + self.row // 2
             self.labels.append((self.create_text(px(22), middle, text=icon, font=(ICONS, 11), fill=SOFT),
                                 self.create_text(px(42), middle, text=title, font=(SANS, 10), fill=INK, anchor="w")))
         for index in gap_before:
             self.create_text(px(12), self.tops[index] - px(13), text="Settings", font=(SANS, 9), fill=SOFT, anchor="w")
-        self.cancel = None
+        self.cancel = self.glide = None
         self.bind("<Motion>", lambda event: self.point(self.at(event.y)))
         self.bind("<Leave>", lambda _event: self.point(None))
         self.bind("<Button-1>", lambda event: self.choose(self.at(event.y)))
@@ -597,9 +619,17 @@ class Navigation(tk.Canvas):
         return next((index for index, top in enumerate(self.tops) if top <= y < top + self.row), None)
 
     def point(self, index):
+        """Glide the hover highlight between rows."""
+        if index == self.pointed:
+            return
+        previous, self.pointed = self.pointed, index
+        if self.glide:
+            self.glide()
         self.itemconfigure(self.hover, state="hidden" if index is None else "normal")
         if index is not None:
-            self.coords(self.hover, 0, self.tops[index])
+            end = self.tops[index]
+            start = end if previous is None else self.coords(self.hover)[1]
+            self.glide = animate(self, 140, lambda progress: self.coords(self.hover, 0, round(start + (end - start) * progress)))
 
     def choose(self, index):
         if index is not None:

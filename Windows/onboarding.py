@@ -11,6 +11,7 @@ import webbrowser
 from PIL import ImageTk
 import sounddevice as sd
 
+from flow import Flow
 from provider import ProviderError, models
 import theme
 from theme import CREAM, GREEN, INK, PANEL, SANS, SERIF, SOFT, TYPE, mix, px
@@ -106,7 +107,7 @@ class Onboarding:
         self.window.protocol("WM_DELETE_WINDOW", self.finish)
         self.window.transient(app.root)
         app.hotkey.close()
-        self.slide = None
+        self.flow = Flow(self.window)
         self.checklist = Checklist(self.window)
         self.checklist.pack(side="left", fill="y")
         right = ttk.Frame(self.window, padding=px(36, 26, 32, 24))
@@ -122,7 +123,7 @@ class Onboarding:
         stage.pack(fill="both", expand=True)
         self.content = ttk.Frame(stage)
         self.content.place(x=0, y=0, relwidth=1, relheight=1)
-        self.render()
+        self.build()
         self.poll_timer = self.window.after(100, self.poll)
 
     def label(self, text, title=False):
@@ -141,15 +142,13 @@ class Onboarding:
         theme.button(self.content, text, command).pack(anchor="w", pady=px(0, 8))
 
     def render(self):
+        self.flow.run(self.content.master, self.build, 1 if self.step >= self.shown else -1)
+
+    def build(self):
         for child in self.content.winfo_children():
             child.destroy()
         self.checklist.move(self.step)
-        if self.slide:
-            self.slide()
-        direction = px(28) if self.step >= self.shown else -px(28)
         self.shown = self.step
-        self.slide = theme.animate(self.content, 220, lambda progress: self.content.place_configure(
-            x=round(direction * (1 - progress))))
         self.back_button.configure(state="disabled" if self.step == 0 else "normal")
         self.next_button.configure(text="Finish" if self.step == len(STEPS) - 1 else "Continue")
         name = STEPS[self.step]
@@ -336,5 +335,6 @@ class Onboarding:
         self.closed = True
         if self.poll_timer:
             self.window.after_cancel(self.poll_timer)
+        self.flow.finish()
         self.window.destroy()
         self.app.show()

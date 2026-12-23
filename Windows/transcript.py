@@ -32,8 +32,11 @@ def is_subtitle_credit(text):
 
 
 def hallucination(text, payload):
-    if normalize(text) not in NORMALIZED_HALLUCINATIONS and not is_subtitle_credit(text):
-        return False
+    return (normalize(text) in NORMALIZED_HALLUCINATIONS or is_subtitle_credit(text)) and silent(payload)
+
+
+def silent(payload):
+    """True when the speech model itself doubts that every segment contains speech."""
     segments = payload.get("segments")
     if not isinstance(segments, list) or not segments:
         return False

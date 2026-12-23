@@ -1,14 +1,17 @@
 """Shared dictation decisions, with explicit routing and fail-safe edit behavior."""
 
 from dataclasses import dataclass
+from concurrent.futures import TimeoutError as StillWaiting
 import threading
 import time
 
 from context import Snapshot
+import dictionary
 from letters import block_text, compose
 from provider import ProviderError, cleanup, summarize_context, transcribe
 from routing import Route, macro_text, route_transcript, split_submit
 
+CONTEXT_WAIT = .25  # Seconds to wait for a screenshot summary once the speech is transcribed.
 COOLDOWNS = {}
 COOLDOWN_LOCK = threading.Lock()
 
@@ -43,11 +46,15 @@ class PipelineFailure(ProviderError):
         self.raw = raw
 
 
+def speech_to_text(audio, settings, key, previous=""):
+    hint = " ".join(f"{dictionary.spelling_hint(settings.vocabulary)}. {previous}".split()).strip(". ")
+    return transcribe(audio, key, settings.transcription_url, settings.transcription_model,
+                      settings.transcription_language, hint)
+
+
 def process_audio(audio, settings, speech_key, cleanup_key, snapshot, preference, apps=(), realtime_text=None,
                   typewriter=False):
-    raw = realtime_text if realtime_text else transcribe(
-        audio, speech_key, settings.transcription_url, settings.transcription_model, settings.transcription_language
-    )
+    raw = realtime_text if realtime_text else speech_to_text(audio, settings, speech_key)
     if typewriter and not (settings.edit_mode and snapshot.selected):
         pieces = compose(raw, settings, cleanup_key)
         return Result("\n\n".join(block_text(piece) for piece in pieces), raw, snapshot, pieces=pieces)
@@ -57,7 +64,7 @@ def process_audio(audio, settings, speech_key, cleanup_key, snapshot, preference
 def process_text(raw, settings, key, snapshot, preference, apps=()):
     exact = settings.exact if preference == "Global" else preference == "Exact wording"
     edit = settings.edit_mode and bool(snapshot.selected)
-    text = raw.strip()
+    text = dictionary.apply(raw.strip(), settings.vocabulary)
     submit = False
     route = None
     warning = ""
@@ -73,16 +80,26 @@ def process_text(raw, settings, key, snapshot, preference, apps=()):
                 exact |= route.terminal
     if text and (edit or not exact or settings.language):
         nearby = "" if route else snapshot.nearby
-        if snapshot.image and not route:
+        if snapshot.summary and not route:
+            try:
+                nearby = snapshot.summary.result(timeout=CONTEXT_WAIT) or nearby
+            except StillWaiting:
+                pass  # Context is a spelling aid; it never holds up the text.
+            except ProviderError as error:
+                warning = f"Screenshot context unavailable: {error} "
+        elif snapshot.image and not route:
             try:
                 nearby = summarize_context(snapshot.image, nearby, key, settings.cleanup_url,
                                            settings.context_model, settings.context_prompt)
             except ProviderError as error:
                 warning = f"Screenshot context unavailable: {error} "
-        arguments = dict(vocabulary=settings.vocabulary, context=nearby,
+        arguments = dict(vocabulary="\n".join(dictionary.terms(settings.vocabulary)), context=nearby,
                          language=settings.language, custom_prompt=settings.prompt,
                          selection=snapshot.selected if edit else "", exact=exact,
-                         instruction_guard=settings.instruction_guard)
+                         instruction_guard=settings.instruction_guard,
+                         # Lists need line breaks, which terminals run as commands and Unicode typing cannot send.
+                         smart_format=settings.smart_format and not snapshot.terminal and not route
+                         and settings.insertion_method != "Unicode typing")
         models = [settings.cleanup_model]
         if settings.fallback_model.strip() and settings.fallback_model != settings.cleanup_model:
             models.append(settings.fallback_model)
@@ -92,6 +109,8 @@ def process_text(raw, settings, key, snapshot, preference, apps=()):
                 continue
             try:
                 cleaned = cleanup(text, key, settings.cleanup_url, model, **arguments)
+                if not edit:
+                    cleaned = dictionary.apply(cleaned, settings.vocabulary)
                 if model != settings.cleanup_model:
                     warning += "Used the fallback cleanup model. "
                 return Result(cleaned, raw, snapshot, warning, edit, settings.original_field, route, submit)

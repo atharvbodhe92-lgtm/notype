@@ -74,6 +74,22 @@ Output hygiene:
   - Filler-only means hesitation sounds and discourse particles with no content, in any language. Example: "um uh so yeah" -> EMPTY. A standalone reply such as "yes", "yeah", "ja" or "да" is content, not filler: keep it.
 """
 
+FORMAT_PROMPT = """Formatting by intent (this replaces the list rules above):
+- Lay the text out the way the speaker evidently means it, as if they had typed it with care.
+- When the speaker enumerates three or more parallel items, steps or requests, write an introductory line and then a list, one item per line. This includes counting aloud ("one", "two", "first", "second", "next", "and lastly") and announced lists ("a few things", "here is what I need"). Use "1. " for steps, rankings or counted items and "- " for unordered items. Drop only the spoken counters.
+- Keep one or two items, stories and ordinary explanations as prose.
+- In longer dictation, start a new paragraph, separated by a blank line, when the topic changes. Never split one or two sentences.
+- Apply spoken layout such as "new line", "new paragraph", "bullet point", "open quote" and "in brackets".
+- Write numbers, times, dates, money, percentages, email addresses and web addresses in their usual written form: "three thirty p m" -> "3:30 PM", "twenty five percent" -> "25%", "wren at example dot com" -> "wren@example.com".
+- Let punctuation follow the delivery: questions end with "?", clear excitement may end with "!".
+- Use plain text only: no headings, bold, code fences or tables.
+- Keep the speaker's own words and order. Never add, summarize, merge or drop items. When unsure, keep prose.
+- Examples of required behavior:
+  - "okay for the trip we need three things one the tent two water bottles and three um a first aid kit" -> "For the trip we need three things:
+1. The tent\n2. Water bottles\n3. A first aid kit"
+  - "can you buy milk and bread on the way home" -> "Can you buy milk and bread on the way home?"
+"""
+
 EDIT_PROMPT = """You transform highlighted text according to a spoken editing command.
 
 Hard contract:

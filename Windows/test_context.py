@@ -1,11 +1,20 @@
 import unittest
 from unittest.mock import patch
 
-from context import Snapshot, insertion_target, reactivate_original
+from context import ContextTask, Snapshot, insertion_target, reactivate_original
 from windows_input import NativeField
+from settings import Settings
 
 
 class ContextTests(unittest.TestCase):
+    @patch("context.summarize_context", return_value="Synthetic summary")
+    @patch("context.capture_image", return_value="synthetic image")
+    @patch("context.capture", return_value=Snapshot((1, 2), (1,)))
+    def test_screenshot_is_summarized_while_recording(self, _capture, _image, summarize):
+        task = ContextTask(Snapshot((1, 2), (1,)), Settings(vision_context=True, context_model="synthetic"), "test")
+        self.assertEqual(task.resolve().summary.result(timeout=5), "Synthetic summary")
+        self.assertEqual(summarize.call_args.args[2], "test")
+
     @patch("context.focused_target", return_value=(1, 2))
     @patch("context.capture", return_value=Snapshot((1, 2), (1,), "changed"))
     def test_selection_change_blocks_edit(self, _capture, _focus):
