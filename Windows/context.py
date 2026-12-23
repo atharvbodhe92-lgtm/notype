@@ -26,6 +26,8 @@ class Snapshot:
     native: NativeField | None = None
     image: str = ""
     terminal: bool = False
+    title: str = field(default="", compare=False, repr=False)  # Where dictation began; kept in memory only.
+    place: str = ""  # The kind of app: chat, email or code.
     summary: object = field(default=None, compare=False, repr=False)  # A Future, while a screenshot is summarized.
     control: object = field(default=None, compare=False, repr=False)
 
@@ -128,6 +130,20 @@ def field_text(target):
             return text if 0 < len(text) <= FIELD_LIMIT and focused_target() == target else None
     except Exception:
         return None
+
+
+def strayed(original):
+    """True when the user has moved to another window, tab or conversation since dictation began."""
+    current = focused_target()
+    if not original.target or not current:
+        return False
+    if current[0] != original.target[0]:
+        return True
+    # Titles change by themselves and some apps renew their fields, so one window needs both signs.
+    if not original.title or window_metadata(current)[1] == original.title:
+        return False
+    identity = capture(current).identity
+    return bool(original.identity and identity and identity != original.identity)
 
 
 def insertion_target(original, edit, original_field):

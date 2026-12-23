@@ -197,7 +197,7 @@ class Shortcut:
 
 
 def get_shortcuts(settings):
-    shortcuts = {name: shortcut for name in ("hold", "toggle", "paste")
+    shortcuts = {name: shortcut for name in ("hold", "toggle", "paste", "ask")
                  if (shortcut := Shortcut.parse(getattr(settings, name))) is not None}
     if settings.edit_mode and settings.edit_style == "Manual":
         extra = MODIFIERS.get(settings.edit_modifier.lower())
@@ -222,7 +222,7 @@ def get_shortcuts(settings):
                 if left and right and left != right:
                     disjoint = True
             if not disjoint:
-                raise ValueError("Hold, toggle, Paste Again, and Edit Mode must have distinct shortcuts.")
+                raise ValueError("Hold, toggle, Paste Again, Ask Notype, and Edit Mode must have distinct shortcuts.")
     return shortcuts
 
 

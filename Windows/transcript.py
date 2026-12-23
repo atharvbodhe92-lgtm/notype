@@ -59,8 +59,14 @@ def sanitize_cleanup(text, exact_translation=False, edit=False):
     return "" if not exact_translation and result == "EMPTY" else result
 
 
+# Taking something back legitimately removes most of what was said.
+CORRECTED = re.compile(r"\b(?:scratch|delete|strike|forget|never ?mind) (?:all )?(?:that|this|it)\b|\bstart (?:over|again)\b"
+                       r"|\bno,? (?:wait|actually|sorry)\b|\bwait,? no\b|\bactually,? no\b|\bmake that\b|\bor rather\b", re.I)
+TAKEN_BACK = re.compile(r"\b(?:scratch|delete|strike|forget|never ?mind)(?: all)? (?:that|this|it)\W*$", re.I)
+
+
 def distrust_empty(raw):
-    return sum(character.isalnum() for character in raw) >= 60
+    return not TAKEN_BACK.search(raw) and sum(character.isalnum() for character in raw) >= 60
 
 
 def passages(text):
@@ -93,4 +99,4 @@ def executed_instruction(raw, cleaned, language=""):
         return False
     overlap = len(raw_tokens & cleaned_tokens) / len(raw_tokens)
     return bool(PREAMBLE.match(cleaned) and not leads_with_preamble(raw) or
-                not (raw_markers & cleaned_tokens) and overlap < 0.35)
+                not CORRECTED.search(raw) and not (raw_markers & cleaned_tokens) and overlap < 0.35)

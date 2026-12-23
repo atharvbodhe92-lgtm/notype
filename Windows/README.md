@@ -98,6 +98,19 @@ Deleted. Letters autosave locally, and can be copied, backed up, restored,
 imported from a Mac Typewriter JSON backup, and exported to text, PDFs and
 paper or story images.
 
+Notype never types into a window you moved to while it was working. It holds the
+text and shows "You switched windows"; Paste Again inserts it where you are now.
+
+Ask Notype (Ctrl+Shift+Alt+Space) takes a spoken request: "reply that I'll be
+late", "turn this into a table", or "find what I said about the budget". Select
+text first to work on it. A draft appears for you to edit, insert or discard.
+Notype never sends anything itself. Find searches your run log.
+
+Changes of mind are resolved as you speak: "Tuesday, no wait, Thursday" becomes
+"Thursday", and "scratch that" removes the last statement. Match each app's tone
+keeps chats relaxed, email complete and code precise. Write Hindi in English
+letters keeps mixed speech as "kal milte hain".
+
 ## Privacy and local storage
 
 - API keys are stored in Windows Credential Manager so they survive a restart. Turn off
@@ -113,6 +126,8 @@ paper or story images.
 - Learning from corrections is on by default. It reads the field you dictated into for up to 90 seconds,
   or until you leave it. The text stays in memory; only the corrected spelling is
   saved, and it is sent to your providers with the rest of your vocabulary.
+- About you, in Voice Profile, is sent with each dictation to your cleanup provider. It is empty until you
+  write something. Ask Notype sends your request and any selected text to the same provider.
 - The voice profile is on by default. It stores word counts, totals and learned spellings, never
   sentences or audio. It is encrypted for your Windows user (DPAPI) and never sent
   anywhere. Clear profile deletes it, and turning it off offers to.

@@ -18,6 +18,7 @@ from theme import px
 
 WORD_LIMIT = 2000
 LEARNED_LIMIT = 100
+NAME_LIMIT = 300
 # Too common to say anything about a person.
 COMMON = frozenset("""
 a about after again all also am an and any are as at back be because been before being but by can can't come could did
@@ -28,6 +29,29 @@ that that's the their them then there there's these they they're thing things th
 very want was wasn't way we we'll we're we've well were what what's when where which while who why will with won't would yeah
 yes yet you you'll you're you've your um uh hmm okay ok
 """.split())
+
+
+DAYS = frozenset("monday tuesday wednesday thursday friday saturday sunday january february march april may june july august "
+                 "september october november december english".split())
+
+
+def names(text):
+    """Capitalized words inside sentences, joined when they follow each other: mostly people, places and products."""
+    found, run = Counter(), []
+    starts = True
+    for token in text.split() + ["."]:
+        word = next((word for word, _starts in words(token)), "")
+        if (word[:1].isupper() and not starts and len(word) > 1 and word.casefold().replace("’", "'") not in COMMON | DAYS
+                and not any(mark in word for mark in "@/\\_")):
+            run.append(word)
+            ended = token[-1] in ",;:.!?)"
+        else:
+            ended = True
+        if ended and run:
+            found[" ".join(run[:4])] += 1
+            run = []
+        starts = token.endswith((".", "!", "?", ":"))
+    return found
 
 
 def telling(text):
@@ -49,7 +73,7 @@ class VoiceProfile:
     def load(self):
         if self.data is None:
             blank = {"since": date.today().isoformat(), "spoken": 0, "dictations": 0, "seconds": 0.0,
-                     "hours": [0] * 24, "words": {}, "learned": []}
+                     "hours": [0] * 24, "words": {}, "names": {}, "learned": []}
             try:
                 saved = json.loads(protect(self.path.read_bytes(), decrypt=True))
                 blank.update({name: saved[name] for name in blank if isinstance(saved.get(name), type(blank[name]))})
@@ -66,8 +90,8 @@ class VoiceProfile:
         temporary.write_bytes(protect(json.dumps(self.data, ensure_ascii=False).encode("utf-8")))
         temporary.replace(self.path)
 
-    def heard(self, text, seconds):
-        """Add one dictation. Runs on the dictation's own thread, after its text has been handed over."""
+    def heard(self, text, seconds, cleaned=""):
+        """Add one dictation and the names in its cleaned text. Runs on the dictation's own thread, after its text has been handed over."""
         spoken = len(words(text))
         if not spoken:
             return
@@ -80,6 +104,9 @@ class VoiceProfile:
             counts = Counter(data["words"])
             counts.update(telling(text))
             data["words"] = dict(counts.most_common(WORD_LIMIT))
+            known = Counter(data["names"])
+            known.update(names(cleaned))
+            data["names"] = dict(known.most_common(NAME_LIMIT))
             self.save()
 
     def learned(self, pairs):
@@ -108,6 +135,8 @@ class VoiceProfile:
                     "pace": round(data["spoken"] * 60 / data["seconds"]) if data["seconds"] >= 1 else 0,
                     "hour": busiest if data["hours"][busiest] else None,
                     "words": [(spelling.get(word, word), count) for word, count in top],
+                    "names": [name for name, count in sorted(data["names"].items(), key=lambda item: (-item[1], item[0]))
+                              if count > 1][:24],
                     "learned": [entry for entry in data["learned"] if entry[1] in known]}
 
 
@@ -205,6 +234,26 @@ class Lessons(Drawing):
         return y + px(10)
 
 
+class Names(Drawing):
+    """Names flowing over as many lines as they need."""
+
+    def draw(self, width, side):
+        x, y = side, px(14)
+        if not self.content:
+            self.write(side, y, "People, places and products you mention more than once appear here.", self.plain, theme.SOFT)
+            return px(48)
+        for name in self.content:
+            name = name if len(name) <= 30 else name[:29] + "…"
+            length = self.plain.measure(name) + px(20)
+            if x > side and x + length > width - side:
+                x, y = side, y + px(34)
+            self.create_line(x + px(12), y + px(13), x + length - px(12), y + px(13), width=px(25), fill=theme.PANEL,
+                             capstyle="round", tags="surface")
+            self.write(x + length // 2, y + px(13), name, self.plain, anchor="center")
+            x += length + px(8)
+        return y + px(40)
+
+
 class ProfilePage:
     def __init__(self, parent, profile):
         self.profile = profile
@@ -212,6 +261,8 @@ class ProfilePage:
         theme.label(parent, "Words you use most", "Heading.").pack(anchor="w", pady=px(4, 2))
         theme.wrapped(parent, "Everyday words such as “the” and “and” are left out.", "Hint.").pack(fill="x", pady=px(0, 8))
         self.bars = Bars(parent)
+        theme.label(parent, "People, places and names", "Heading.").pack(anchor="w", pady=px(4, 8))
+        self.names = Names(parent)
         theme.label(parent, "Learned from your corrections", "Heading.").pack(anchor="w", pady=px(4, 8))
         self.lessons = Lessons(parent)
 
@@ -225,4 +276,5 @@ class ProfilePage:
             ("Busiest hour", clock(facts["hour"]) if facts["hour"] is not None else "–",
              f"{facts['dictations']:,} {'dictation' if facts['dictations'] == 1 else 'dictations'}")])
         self.bars.show(facts["words"])
+        self.names.show(facts["names"])
         self.lessons.show(facts["learned"][:12])

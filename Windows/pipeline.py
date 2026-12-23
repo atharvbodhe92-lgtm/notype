@@ -5,6 +5,7 @@ from concurrent.futures import TimeoutError as StillWaiting
 import threading
 import time
 
+import assistant
 from context import Snapshot
 import dictionary
 from letters import block_text, compose
@@ -52,6 +53,15 @@ def speech_to_text(audio, settings, key, previous=""):
                       settings.transcription_language, hint)
 
 
+def process_request(audio, settings, speech_key, cleanup_key, snapshot, realtime_text=None):
+    """A spoken request to Notype itself. Returns (raw, action); nothing is inserted or sent."""
+    raw = dictionary.apply((realtime_text or speech_to_text(audio, settings, speech_key)).strip(), settings.vocabulary)
+    try:
+        return raw, assistant.decide(raw, settings, cleanup_key, snapshot) if raw else None
+    except ProviderError as error:
+        raise PipelineFailure(str(error), raw) from None
+
+
 def process_audio(audio, settings, speech_key, cleanup_key, snapshot, preference, apps=(), realtime_text=None,
                   typewriter=False):
     raw = realtime_text if realtime_text else speech_to_text(audio, settings, speech_key)
@@ -96,7 +106,9 @@ def process_text(raw, settings, key, snapshot, preference, apps=()):
         arguments = dict(vocabulary="\n".join(dictionary.terms(settings.vocabulary)), context=nearby,
                          language=settings.language, custom_prompt=settings.prompt,
                          selection=snapshot.selected if edit else "", exact=exact,
-                         instruction_guard=settings.instruction_guard,
+                         instruction_guard=settings.instruction_guard, about=settings.about.strip(),
+                         roman=settings.roman_script,
+                         place=snapshot.place if settings.match_tone and not route else "",
                          # Lists need line breaks, which terminals run as commands and Unicode typing cannot send.
                          smart_format=settings.smart_format and not snapshot.terminal and not route
                          and settings.insertion_method != "Unicode typing")
