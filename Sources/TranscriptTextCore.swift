@@ -270,10 +270,15 @@ enum TranscriptOutputSanitizer {
             of: assistantPreamblePattern,
             options: .regularExpression
         ) != nil
-        let rawHasSamePreamble = rawTranscript.range(
-            of: assistantPreamblePattern,
-            options: .regularExpression
-        ) != nil
+        // Cleanup drops leading filler and false starts ("Um, sure, I can", "I, I can"),
+        // so a preamble the speaker said may sit a few words into the raw transcript.
+        let rawWords = rawTranscript.split(whereSeparator: \.isWhitespace)
+        let rawHasSamePreamble = (0..<min(4, rawWords.count)).contains { index in
+            rawWords[index...].joined(separator: " ").range(
+                of: assistantPreamblePattern,
+                options: .regularExpression
+            ) != nil
+        }
 
         return (cleanedHasAssistantPreamble && !rawHasSamePreamble)
             || (preservedMarkers.isEmpty && overlapRatio < 0.35)

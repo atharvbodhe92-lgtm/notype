@@ -55,6 +55,84 @@ pub fn response_format(model: &str) -> &'static str {
         _ => "json",
     }
 }
+const SUBTITLE_CREDITS: &[&str] = &[
+    "Subtitles by the Amara.org community",
+    "Subtitles made by the community of Amara.org",
+    "Subtitles created by the Amara.org community",
+    "Untertitel im Auftrag des ZDF",
+    "Untertitel im Auftrag des ZDF für funk",
+    "Untertitelung im Auftrag des ZDF",
+    "Untertitelung im Auftrag des ZDF für funk",
+    "Untertitelung des ZDF",
+    "Untertitelung des ZDF für funk",
+    "Untertitel der Amara.org-Community",
+    "Untertitelung aufgrund der Amara.org-Community",
+    "Sous-titres réalisés par la communauté d'Amara.org",
+    "Sous-titres réalisés para la communauté d'Amara.org",
+    "Sous-titrage Société Radio-Canada",
+    "Sous-titrage ST' 501",
+    "Subtítulos realizados por la comunidad de Amara.org",
+    "Subtítulos por la comunidad de Amara.org",
+    "Subtitulado por la comunidad de Amara.org",
+    "Sottotitoli creati dalla comunità Amara.org",
+    "Sottotitoli e revisione a cura di QTSS",
+    "Sottotitoli a cura di QTSS",
+    "Legendas pela comunidade Amara.org",
+    "Legendas pela comunidade de Amara.org",
+    "Ondertitels ingediend door de Amara.org gemeenschap",
+    "Ondertiteld door de Amara.org gemeenschap",
+    "Ondertiteling door de Amara.org gemeenschap",
+    "Napisy stworzone przez społeczność Amara.org",
+    "Napisy wykonane przez społeczność Amara.org",
+    "Undertekster av Ai-Media",
+    "Undertekster af Ai-Media",
+    "Altyazı M.K.",
+    "Субтитры сделал DimaTorzok",
+    "Субтитры создавал DimaTorzok",
+    "Субтитры подготовлены сообществом Amara.org",
+    "Редактор субтитров А.Синецкая Корректор А.Егорова",
+    "字幕by索兰娅",
+    "字幕由Amara.org社区提供",
+    "字幕志愿者 杨茜茜",
+    "ترجمة نانسي قنقر",
+];
+
+/// Lowercases, then turns every run of characters that are not letters or digits
+/// into one space, as `SubtitleCreditMatcher.normalize` does in TranscriptTextCore.swift.
+fn normalize_credit(text: &str) -> String {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether the whole text is a subtitle credit Whisper emits on silence, optionally
+/// followed by a year, such as "Untertitel im Auftrag des ZDF, 2017".
+pub fn is_subtitle_credit(text: &str) -> bool {
+    let normalized = normalize_credit(text);
+    let known = |value: &str| {
+        SUBTITLE_CREDITS
+            .iter()
+            .any(|credit| normalize_credit(credit) == value)
+    };
+    if normalized.is_empty() {
+        return false;
+    }
+    if known(&normalized) {
+        return true;
+    }
+    match normalized.rsplit_once(' ') {
+        Some((prefix, year)) => {
+            year.len() == 4
+                && year.bytes().all(|b| b.is_ascii_digit())
+                && (year.starts_with("19") || year.starts_with("20"))
+                && known(prefix)
+        }
+        None => false,
+    }
+}
+
 pub fn transcript(value: &Value) -> Result<String> {
     let text = value["text"].as_str().ok_or(Error::Response)?;
     if text.len() > 32000 || text.contains('\0') {
@@ -75,7 +153,7 @@ pub fn transcript(value: &Value) -> Result<String> {
         "subtitles by the amara.org community",
         "you",
     ];
-    if stock.contains(&normalized.as_str())
+    if (stock.contains(&normalized.as_str()) || is_subtitle_credit(text))
         && value["segments"].as_array().is_some_and(|segments| {
             !segments.is_empty()
                 && segments.iter().all(|s| {

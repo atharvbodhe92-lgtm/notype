@@ -11,7 +11,7 @@ See TESTING.md for actual evidence. Linux is not release-ready.
 | Double tap, sided modifiers, per-shortcut cleanup | Unavailable | Full shortcut semantic parity |
 | Recording indication/progress/cancel | Worker-owned capture, native recording/progress banners with Stop/Cancel, two-minute cap, watchdog and generation guards | Floating waveform/meter, banner visibility follows desktop policy; cancel cannot recall sent HTTP/writes |
 | Groq/OpenAI-compatible transcription | Multipart, model, language, URL-specific key, timeout, strict JSON | Real-provider smoke test by maintainer; retries |
-| Silence filtering | Local empty/quiet guard and conservative stock phrase evidence | Full multilingual subtitle-credit catalog |
+| Silence filtering | Local empty/quiet guard, conservative stock phrase evidence, and the multilingual subtitle-credit catalog shared with Swift and Windows | Diacritic- and width-insensitive credit matching |
 | Realtime streaming | Unavailable | WebSocket adapter and fallback |
 | Literal cleanup | Original default prompt, validated output, raw fallback | Full Swift execution guard, cooldown/fallback model parity |
 | Exact wording and output language | Skip cleanup unless translation/editing; output-language prompt | Multilingual manual evaluation |

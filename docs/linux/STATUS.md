@@ -91,7 +91,8 @@ screen/provider-context capture. Local field reads require insertion opt-in. The
   result, and a single-device lease blocks overlapping capture until it exits.
 - No realtime WebSocket, cleanup fallback model/cooldown, provider model discovery,
   audio retry, per-history-item operations, typewriter extras or Linux updater.
-- Full multilingual subtitle-credit filtering/prompt-echo guard parity is incomplete.
+- Prompt-echo guard parity is incomplete. Subtitle credits match case- and
+  punctuation-insensitively, but not yet diacritic- or width-insensitively as in Swift.
   EMPTY handling is conservative and uses a shorter word threshold than Swift.
 - Settings/credentials span separate storage systems; partial credential saves are
   reported if a later step fails. Blank keys preserve existing entries; matching URLs

@@ -341,6 +341,28 @@ enum TranscriptTextCoreTests {
             ),
             "Ordinary speech without an instruction marker should not trigger the guard"
         )
+        for (raw, cleaned) in [
+            ("Um, sure, I can make it to the synthetic standup.", "Sure, I can make it to the synthetic standup."),
+            ("Okay so here's the draft for the synthetic launch.", "Here's the draft for the synthetic launch."),
+            ("I, I can write the synthetic notes tonight.", "I can write the synthetic notes tonight."),
+        ] {
+            TestSupport.expect(
+                !TranscriptOutputSanitizer.appearsToHaveExecutedInstruction(
+                    rawTranscript: raw,
+                    cleanedTranscript: cleaned,
+                    outputLanguage: ""
+                ),
+                "Cleanup that only drops leading filler should not trigger the guard: \(raw)"
+            )
+        }
+        TestSupport.expect(
+            TranscriptOutputSanitizer.appearsToHaveExecutedInstruction(
+                rawTranscript: "Okay, write an email asking Alex for the synthetic report.",
+                cleanedTranscript: "Sure, here's a draft: Hello Alex, please send the report.",
+                outputLanguage: ""
+            ),
+            "A preamble the speaker did not say should still be rejected after leading filler"
+        )
         TestSupport.expect(
             !TranscriptOutputSanitizer.appearsToHaveExecutedInstruction(
                 rawTranscript: "Translate the synthetic update.",

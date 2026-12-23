@@ -82,6 +82,8 @@ class TypewriterDesk:
         self.mini_editor = None
         self.mini_revision = 0
         self.mini_note = None
+        self.mini_loading = False
+        self.mini_dirty = False
         self.sounds = TypewriterSounds()
         self.preferences_path = self.store.path.with_name("studio.json") if self.store else None
         try:
@@ -209,6 +211,46 @@ class TypewriterDesk:
                 return editor
         return None
 
+    @staticmethod
+    def mini_is_plain(note):
+        return (note is not None and note.deletedAt is None and not note.blocks
+                and not any(glyph.get("struck") for glyph in note.glyphs))
+
+    @staticmethod
+    def trim_to_limit(text, limit=LIMIT):
+        count = 0
+        for index, character in enumerate(text):
+            if character != "\n":
+                if count >= limit:
+                    return text[:index]
+                count += 1
+        return text
+
+    def sync_mini(self):
+        if not self.mini_editor or not self.mini_note:
+            return
+        if self.store and self.mini_note not in self.store.notes:
+            self.close_mini(preserve=True, flush=False)
+            return
+        editable = self.mini_is_plain(self.mini_note)
+        expected = self.mini_note.text
+        self.mini_loading = True
+        try:
+            self.mini_editor.configure(state="normal")
+            if self.mini_editor.get("1.0", "end-1c") != expected:
+                cursor = self.mini_editor.index("insert")
+                self.mini_editor.delete("1.0", "end")
+                self.mini_editor.insert("1.0", expected)
+                try:
+                    self.mini_editor.mark_set("insert", cursor)
+                except tk.TclError:
+                    self.mini_editor.mark_set("insert", "end-1c")
+            self.mini_editor.edit_modified(False)
+            self.mini_dirty = False
+            self.mini_editor.configure(state="normal" if editable else "disabled")
+        finally:
+            self.mini_loading = False
+
     def open_mini(self):
         if self.mini is not None:
             self.mini.lift()
@@ -235,10 +277,9 @@ class TypewriterDesk:
             self.mini_editor = tk.Text(self.mini, font=("Special Elite", 13), wrap="word", undo=True,
                                        background=PAPER, foreground=INKS["black"], padx=px(16), pady=px(10), relief="flat",
                                        insertbackground=GREEN, highlightthickness=0)
-            self.mini_editor.insert("1.0", self.mini_note.text)
-            self.mini_editor.edit_modified(False)
             self.mini_editor.pack(fill="both", expand=True, padx=px(8), pady=px(0, 8))
             self.mini_editor.bind("<<Modified>>", self.mini_modified)
+            self.sync_mini()
             self.mini_editor.focus_set()
             self.preferences["showWidget"] = True
             self.save_preferences()
@@ -247,20 +288,27 @@ class TypewriterDesk:
             self.error("Could not open the quick letter.")
 
     def mini_modified(self, _event):
-        if not self.mini_editor or not self.mini_editor.edit_modified():
+        if self.mini_loading or not self.mini_editor or not self.mini_editor.edit_modified():
             return
         self.mini_editor.edit_modified(False)
+        self.mini_dirty = True
         self.mini_revision += 1
         self.flush_mini()
 
     def flush_mini(self):
-        if not self.mini_editor or not self.mini_note:
+        if (self.mini_loading or not self.mini_dirty or not self.mini_editor
+                or not self.mini_note or not self.mini_is_plain(self.mini_note)):
             return
-        text = self.mini_editor.get("1.0", "end-1c")
-        if len(text) > LIMIT:
-            self.mini_editor.delete(f"1.0 + {LIMIT} chars", "end-1c")
-            self.mini_editor.edit_modified(False)
-            text = text[:LIMIT]
+        raw_text = self.mini_editor.get("1.0", "end-1c")
+        text = self.trim_to_limit(raw_text, LIMIT)
+        if len(text) < len(raw_text):
+            self.mini_loading = True
+            try:
+                self.mini_editor.delete(f"1.0 + {len(text)} chars", "end-1c")
+                self.mini_editor.edit_modified(False)
+            finally:
+                self.mini_loading = False
+        self.mini_dirty = False
         if self.mini_note.text != text:
             self.mini_note.glyphs = [{"text": character, "struck": False, "jitter": 0} for character in text]
             self.mini_note.blocks = []
@@ -270,11 +318,13 @@ class TypewriterDesk:
                 self.open(self.current)
             self.refresh()
 
-    def close_mini(self, preserve=False):
-        self.flush_mini()
+    def close_mini(self, preserve=False, flush=True):
+        if flush:
+            self.flush_mini()
         if self.mini:
             self.mini.destroy()
         self.mini = self.mini_editor = self.mini_note = None
+        self.mini_loading = self.mini_dirty = False
         if not preserve:
             self.preferences["showWidget"] = False
             self.save_preferences()
@@ -386,6 +436,7 @@ class TypewriterDesk:
                     self.editor.edit_modified(False)
                     self.loading = False
             self.refresh()
+            self.sync_mini()
         except OSError:
             self.error("Could not update the library.")
 
@@ -483,8 +534,11 @@ class TypewriterDesk:
 
     def insert_composition(self, pieces, start, end, editor=None):
         if editor is self.mini_editor and editor is not None:
+            if str(editor.cget("state")) == "disabled":
+                return False
             editor.delete(start, end)
             editor.insert(start, "\n\n".join(block_text(piece) for piece in pieces))
+            self.mini_dirty = True
             self.flush_mini()
             return True
         if self.editor.cget("state") == "disabled":
@@ -601,6 +655,8 @@ class TypewriterDesk:
             self.count.set(f"{count} / {LIMIT}")
             if changed and self.store:
                 self.store.update(self.current)
+            if self.current is self.mini_note:
+                self.sync_mini()
             self.refresh()
         except OSError:
             self.error("Could not autosave the letter. Export a copy before closing.")

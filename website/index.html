@@ -358,8 +358,37 @@
     /* ======================= Responsive ======================= */
     @media (max-width: 960px) {
       .menu { display: none; } .burger { display: grid; place-items: center; }
-      .nav.open .menu { display: flex; flex-direction: column; position: absolute; top: 84px; left: 0; right: 0; background: #fff; padding: 12px 20px 20px; border-bottom: 1px solid var(--line); }
-      .nav.open .mega { position: static; transform: none; opacity: 1; visibility: visible; width: auto; box-shadow: none; grid-template-columns: 1fr; padding: 0 0 8px 8px; }
+      body.nav-open { overflow: hidden; }
+      .nav.open .menu {
+        display: flex; flex-direction: column;
+        position: absolute; top: 100%; left: 0; right: 0;
+        max-height: calc(100vh - 92px); max-height: calc(100dvh - 92px);
+        overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+        scrollbar-width: thin; scrollbar-color: rgba(42, 40, 37, .28) transparent;
+        background: #fff; padding: 12px 20px 24px;
+        border-bottom: 1px solid var(--line);
+        box-shadow: 0 24px 40px -24px rgba(42, 40, 37, .28);
+      }
+      .nav.open .menu::-webkit-scrollbar { width: 6px; }
+      .nav.open .menu::-webkit-scrollbar-thumb { background: rgba(42, 40, 37, .28); border-radius: 99px; }
+      .nav.open .menu > li > a, .nav.open .menu > li > button { width: 100%; justify-content: space-between; }
+      .nav.open .menu > li:focus-within > button { background: none; }
+      .nav.open .menu > li > a:focus-visible, .nav.open .menu > li > button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+      .nav.open .menu > li:hover svg.chev, .nav.open .menu > li:focus-within svg.chev { transform: none; }
+      .nav.open .menu > li.open > button { background: rgba(42, 40, 37, .05); }
+      .nav.open .menu > li.open > button svg.chev { transform: rotate(180deg); }
+      .nav.open .menu > li > .mega,
+      .nav.open .menu > li:hover > .mega,
+      .nav.open .menu > li:focus-within > .mega {
+        display: none; position: static; left: auto; top: auto;
+        transform: none; opacity: 1; visibility: visible; transition: none;
+        width: auto; box-shadow: none; background: transparent;
+        grid-template-columns: 1fr; padding: 4px 0 8px 8px;
+      }
+      .nav.open .menu > li > .mega::before { display: none; }
+      .nav.open .menu > li.open > .mega,
+      .nav.open .menu > li.open:hover > .mega,
+      .nav.open .menu > li.open:focus-within > .mega { display: grid; }
       .dial-wrap, .market { grid-template-columns: 1fr; }
       .campaign { height: auto; display: flex; flex-direction: column; gap: 10px; align-items: center; }
       .mac, .keyhint { position: relative; left: auto; top: auto; transform: none; }
@@ -396,8 +425,8 @@
       <a class="logo" href="#"><img src="assets/app-icon.png" alt=""><span>no<b>type</b></span></a>
       <ul class="menu" id="primary-menu">
         <li>
-          <button aria-haspopup="true">Product <svg class="chev" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button>
-          <div class="mega">
+          <button type="button" aria-haspopup="true" aria-expanded="false" aria-controls="mega-product">Product <svg class="chev" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button>
+          <div class="mega" id="mega-product">
             <a href="#how"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v12M8 7v4M16 7v4M4 10v1M20 10v1"/><path d="M8 21h8"/></svg></span><span><b>Dictation</b><small>Hold a key, talk, done.</small></span></a>
             <a href="#tone"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4z"/></svg></span><span><b>Edit Mode</b><small>Rewrite selected text by voice.</small></span></a>
             <a href="#models"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/></svg></span><span><b>Any model</b><small>Groq, OpenAI, Ollama and more.</small></span></a>
@@ -405,8 +434,8 @@
           </div>
         </li>
         <li>
-          <button aria-haspopup="true">Use cases <svg class="chev" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button>
-          <div class="mega">
+          <button type="button" aria-haspopup="true" aria-expanded="false" aria-controls="mega-use-cases">Use cases <svg class="chev" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button>
+          <div class="mega" id="mega-use-cases">
             <a href="#voice"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg></span><span><b>Developers</b><small>Prompts, PRs, commit messages.</small></span></a>
             <a href="#voice"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 18l6-6 4 4 6-8"/></svg></span><span><b>Founders</b><small>Emails, updates, investor notes.</small></span></a>
             <a href="#voice"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 4h10l4 4v12H5z"/><path d="M9 12h6M9 16h4"/></svg></span><span><b>Writers</b><small>Drafts at the speed of thought.</small></span></a>
@@ -693,18 +722,66 @@
     // Mobile nav + footer accordion
     const nav = $("#nav"), burger = $("#burger"), menu = $("#primary-menu");
     const mobileNav = matchMedia("(max-width: 960px)");
+    const dropdownButtons = [...menu.querySelectorAll("button[aria-controls]")];
+    function closeDropdowns() {
+      dropdownButtons.forEach((button) => {
+        button.setAttribute("aria-expanded", "false");
+        button.closest("li")?.classList.remove("open");
+      });
+    }
+    function syncMenuHeight() {
+      if (!nav.classList.contains("open")) {
+        menu.style.maxHeight = "";
+        return;
+      }
+      const navBottom = Math.max(0, Math.ceil(nav.getBoundingClientRect().bottom));
+      const vv = window.visualViewport;
+      const viewportBottom = Math.round(vv ? vv.offsetTop + vv.height : window.innerHeight);
+      menu.style.maxHeight = `${Math.max(0, viewportBottom - navBottom)}px`;
+    }
     function setMenuOpen(open) {
       nav.classList.toggle("open", open);
       burger.setAttribute("aria-expanded", String(open));
+      document.body.classList.toggle("nav-open", open);
+      if (!open) {
+        closeDropdowns();
+        menu.style.maxHeight = "";
+      } else {
+        menu.scrollTop = 0;
+        syncMenuHeight();
+      }
     }
+    dropdownButtons.forEach((button) => {
+      button.addEventListener("click", () => {
+        if (!mobileNav.matches) return;
+        const item = button.closest("li");
+        const nextOpen = !item.classList.contains("open");
+        item.classList.toggle("open", nextOpen);
+        button.setAttribute("aria-expanded", String(nextOpen));
+        syncMenuHeight();
+      });
+    });
+    menu.querySelectorAll("a").forEach((link) => {
+      link.addEventListener("click", () => {
+        if (mobileNav.matches && nav.classList.contains("open")) setMenuOpen(false);
+      });
+    });
     burger.addEventListener("click", () => {
       const open = !nav.classList.contains("open");
       setMenuOpen(open);
       // The menu precedes the toggle in DOM order; move focus into it
-      // on opening so all navigation links can be reached with Tab.
-      if (open) menu.querySelector("a").focus();
+      // on opening so all navigation controls can be reached with Tab.
+      if (open) menu.querySelector("button, a").focus();
       else burger.focus();
     });
+    function closeOnOutsideInteraction(event) {
+      if (mobileNav.matches && nav.classList.contains("open") && !nav.contains(event.target)) {
+        setMenuOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", closeOnOutsideInteraction);
+    document.addEventListener("click", closeOnOutsideInteraction);
+    document.addEventListener("focusin", closeOnOutsideInteraction);
     nav.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && mobileNav.matches && nav.classList.contains("open")) {
         event.preventDefault();
@@ -715,6 +792,9 @@
     mobileNav.addEventListener("change", () => {
       if (!mobileNav.matches) setMenuOpen(false);
     });
+    window.addEventListener("resize", syncMenuHeight);
+    window.visualViewport?.addEventListener("resize", syncMenuHeight);
+    window.visualViewport?.addEventListener("scroll", syncMenuHeight);
     document.querySelectorAll(".ftog").forEach((b) => b.addEventListener("click", () => b.closest(".fcol").classList.toggle("open")));
 
     // Scroll reveal

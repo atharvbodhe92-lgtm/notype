@@ -73,6 +73,13 @@ def echoes_prompt(output, raw, prompt_parts):
     return bool(unspoken and any(unspoken & passages(part) for part in prompt_parts if part))
 
 
+def leads_with_preamble(text):
+    # Cleanup drops leading filler and false starts ("Um, sure, I can", "I, I can"),
+    # so a preamble the speaker said may sit a few words into the raw transcript.
+    words = text.split()
+    return any(PREAMBLE.match(" ".join(words[index:])) for index in range(min(4, len(words))))
+
+
 def significant_tokens(text):
     return {word for word in normalize(text).split() if len(word) > 1 and word not in STOP_WORDS}
 
@@ -85,5 +92,5 @@ def executed_instruction(raw, cleaned, language=""):
     if not raw_tokens or not cleaned_tokens or not raw_markers:
         return False
     overlap = len(raw_tokens & cleaned_tokens) / len(raw_tokens)
-    return bool(PREAMBLE.match(cleaned) and not PREAMBLE.match(raw) or
+    return bool(PREAMBLE.match(cleaned) and not leads_with_preamble(raw) or
                 not (raw_markers & cleaned_tokens) and overlap < 0.35)

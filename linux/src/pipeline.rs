@@ -141,7 +141,11 @@ fn suspicious(raw: &str, text: &str, skip: bool) -> bool {
                 .is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_alphanumeric()))
         })
     };
-    (preamble(&text) && !preamble(&raw))
+    // Cleanup drops leading filler and false starts ("um, sure, i can", "i, i can"),
+    // so a preamble the speaker said may sit a few words into the raw transcript.
+    let words: Vec<&str> = raw.split_whitespace().collect();
+    let raw_preamble = (0..words.len().min(4)).any(|i| preamble(&words[i..].join(" ")));
+    (preamble(&text) && !raw_preamble)
         || (!raw_markers.iter().any(|s| clean_tokens.contains(*s))
             && (raw_tokens.intersection(&clean_tokens).count() as f64 / raw_tokens.len() as f64)
                 < 0.35)
