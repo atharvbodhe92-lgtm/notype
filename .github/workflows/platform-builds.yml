@@ -33,7 +33,7 @@ jobs:
         run: ./Windows/build.ps1
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Notype-Windows
           path: Windows/dist/Notype-Windows.exe
@@ -69,7 +69,7 @@ jobs:
           python3 packaging/deb.py
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: notype-linux-deb
           path: linux/dist/*.deb
