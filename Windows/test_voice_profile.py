@@ -17,6 +17,10 @@ class VoiceProfileTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "voice.dat"
 
+    def test_learning_is_opt_in(self):
+        self.assertFalse(Settings().voice_profile)
+        self.assertFalse(Settings().learn_corrections)
+
     def test_counts_telling_words_only(self):
         self.assertEqual(telling("The garden, and the Garden! It’s 42 naïve."), {"garden": 2, "naïve": 1})
 
@@ -52,7 +56,7 @@ class VoiceProfileTests(unittest.TestCase):
         self.assertEqual(window.overlay.notice.call_args.args[:3], ("New word added to vocabulary", "Wrenlow", (1, 2)))
         window.profile.learned.assert_not_called()  # The profile is off.
         self.learn(Settings(vocabulary="Wrenlow"), [("Renlo", "Wrenlow", True)]).overlay.notice.assert_not_called()
-        self.learn(Settings(), [("Renlo", "Wrenlow", True)]).profile.learned.assert_called_once_with(
+        self.learn(Settings(voice_profile=True), [("Renlo", "Wrenlow", True)]).profile.learned.assert_called_once_with(
             [("Renlo", "Wrenlow")])
 
     def test_finishing_a_fix_replaces_the_half_typed_word(self):

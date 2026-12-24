@@ -52,12 +52,12 @@ an additional modifier. Failed edits leave the original selection intact.
 
 Format by meaning lays out spoken lists, paragraphs, times and amounts. It is
 off in terminals and with Unicode typing, where line breaks are unsafe. Learn
-from my corrections (on by default, in Voice Profile) adds spellings you fix in
+from my corrections (off by default, in Voice Profile) adds spellings you fix in
 newly inserted text to your vocabulary: capitalized words after one fix, others
 after two. The recording overlay shows each new word as it is added. Write
 `heard => Correct` in the vocabulary to always replace a spelling.
 
-Voice Profile (on by default) shows your most used words, speaking pace, busiest
+Voice Profile (off by default) shows your most used words, speaking pace, busiest
 hour, and the spellings learned from your corrections.
 
 ## Providers and input
@@ -123,12 +123,12 @@ letters keeps mixed speech as "kal milte hain".
 - Dictations over about 15 seconds are sent in parts at pauses while you are still
   speaking. Optional screenshot context is also sent while you speak. Cancelling
   a recording cannot recall parts already sent.
-- Learning from corrections is on by default. It reads the field you dictated into for up to 90 seconds,
+- Learning from corrections is off by default. When turned on, it reads the field you dictated into for up to 90 seconds,
   or until you leave it. The text stays in memory; only the corrected spelling is
   saved, and it is sent to your providers with the rest of your vocabulary.
 - About you, in Voice Profile, is sent with each dictation to your cleanup provider. It is empty until you
   write something. Ask Notype sends your request and any selected text to the same provider.
-- The voice profile is on by default. It stores word counts, totals and learned spellings, never
+- The voice profile is off by default. When turned on, it stores word counts, totals and learned spellings, never
   sentences or audio. It is encrypted for your Windows user (DPAPI) and never sent
   anywhere. Clear profile deletes it, and turning it off offers to.
 - Dictation history stays in memory by default. Optional saved Run log entries use

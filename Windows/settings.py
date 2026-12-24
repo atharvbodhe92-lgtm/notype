@@ -67,8 +67,8 @@ class Settings:
     preserve_clipboard: bool = True
     clipboard_history: bool = False
     smart_format: bool = True
-    learn_corrections: bool = True
-    voice_profile: bool = True
+    learn_corrections: bool = False
+    voice_profile: bool = False
     match_tone: bool = True
     roman_script: bool = False
     about: str = ""
