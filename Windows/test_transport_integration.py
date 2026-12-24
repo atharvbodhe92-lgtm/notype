@@ -12,6 +12,12 @@ from settings import Settings
 
 
 class TestProvider(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def setup(self):
+        super().setup()
+        self.server.connections = getattr(self.server, "connections", 0) + 1
+
     def log_message(self, *_args):
         pass
 
@@ -44,12 +50,14 @@ class TransportTests(unittest.TestCase):
         thread.start()
         try:
             url = f"http://127.0.0.1:{server.server_port}/v1"
-            settings = Settings(transcription_url=url, cleanup_url=url, transcription_language="en")
+            settings = Settings(vocabulary="heard => Zyntrix\nWrenlow", transcription_url=url, cleanup_url=url, transcription_language="en")
             audio = wav_bytes(b"\x00\x00" * 800, 16000)
             result = process_audio(audio, settings, "test", "test", Snapshot(), "Global")
             self.assertEqual(result.raw, "Um synthetic recording")
             self.assertEqual(result.text, "Synthetic recording.")
             self.assertIn(audio, server.transcription)
+            self.assertIn(b"Zyntrix, Wrenlow", server.transcription)
+            self.assertEqual(server.connections, 1)  # One connection carries both requests.
             self.assertIn(b'name="language"', server.transcription)
             self.assertEqual(json.loads(server.cleanup["messages"][1]["content"])["RAW_TRANSCRIPTION"], result.raw)
         finally:

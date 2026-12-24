@@ -11,17 +11,19 @@ import math
 import queue
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
+from tkinter.font import Font
 import winsound
 
-from PIL import ImageTk
-from PIL import ImageColor
+from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageTk
 
 from letters import (DEFAULT_STYLE, FLOWERS, FORMATS, INKS, LIMIT, MARGINS, PAPERS, STAMPS, SWIFT_EPOCH,
-                     Letter, LetterStore, block_text, export_letter, render_letter, ribbon_color)
+                     Letter, LetterStore, block_text, export_letter, render_letter, resource_path, ribbon_color)
+from sketch import render_block
 from provider import wav_bytes
+import theme
+from theme import FIELD, GREEN, SANS, TYPE, mix, px
 
 PAPER = "#ece7dc"
-GREEN = "#034f46"
 FINISHES = {"Walnut": "#694a36", "Cherry": "#904e36", "Ebony": "#242422", "Cream enamel": "#e8e2d7",
             "Sea glass": "#8eb9ad", "Brass": "#c6a36b"}
 RAILS = {"Chrome": "#a5a8a7", "Gunmetal": "#5e6264", "Brass": "#b39764"}
@@ -75,10 +77,13 @@ class TypewriterDesk:
         except (OSError, ValueError, TypeError, AttributeError):
             self.store = None
         self.current = None
+        self.flow = None  # Runs a letter change as a transition.
         self.mini = None
         self.mini_editor = None
         self.mini_revision = 0
         self.mini_note = None
+        self.mini_loading = False
+        self.mini_dirty = False
         self.sounds = TypewriterSounds()
         self.preferences_path = self.store.path.with_name("studio.json") if self.store else None
         try:
@@ -92,6 +97,8 @@ class TypewriterDesk:
         self.feed_timer = None
         self.revision = 0
         self.block_tags = {}
+        self.drawings = {}  # Hidden marker character: (block, picture)
+        self.stop_sketch = None
         self.trash = tk.BooleanVar(value=False)
         self.query = tk.StringVar()
         self.correction = tk.StringVar(value=self.preferences.get("correction", "Erase"))
@@ -110,42 +117,61 @@ class TypewriterDesk:
 
         body = ttk.Frame(parent)
         body.pack(fill="both", expand=True)
-        sidebar = ttk.Frame(body, padding=(0, 0, 12, 0))
+        sidebar = ttk.Frame(body, padding=px(0, 0, 18, 0))
         sidebar.pack(side="left", fill="y")
-        ttk.Label(sidebar, text="YOUR LETTERS", font=("Courier New", 10, "bold")).pack(anchor="w", pady=(0, 7))
-        ttk.Entry(sidebar, textvariable=self.query, width=22).pack(fill="x")
+        ttk.Label(sidebar, text="Your letters", font=(TYPE, 15)).pack(anchor="w", pady=px(2, 10))
+        theme.search(sidebar, self.query, width=22).pack(fill="x")
         self.query.trace_add("write", lambda *_: self.refresh())
-        self.list = tk.Listbox(sidebar, width=25, font=("Courier New", 10), background=PAPER,
-                               foreground="#2a2825", selectbackground=GREEN, relief="flat", borderwidth=0)
-        self.list.pack(fill="both", expand=True, pady=8)
+        self.delete_button = theme.button(sidebar, "Delete", self.delete_restore)
+        self.delete_button.pack(side="bottom", fill="x")
+        trash = ttk.Frame(sidebar)
+        trash.pack(side="bottom", fill="x", pady=px(8))
+        ttk.Label(trash, text="Recently deleted").pack(side="left")
+        theme.Switch(trash, self.trash).pack(side="right")
+        self.trash.trace_add("write", lambda *_: self.refresh())
+        theme.button(sidebar, "New letter", self.new, "Primary.").pack(side="bottom", fill="x")
+        self.list = theme.listbox(sidebar, 6, width=25, font=("Courier New", 10))
+        self.list.master.pack(fill="both", expand=True, pady=px(8, 10))
         self.list.bind("<<ListboxSelect>>", self.select)
-        ttk.Button(sidebar, text="+ New letter", command=self.new).pack(fill="x", pady=(0, 4))
-        ttk.Checkbutton(sidebar, text="Recently deleted", variable=self.trash, command=self.refresh).pack(anchor="w")
-        ttk.Button(sidebar, text="Delete / restore", command=self.delete_restore).pack(fill="x", pady=(5, 0))
 
-        paper = ttk.Frame(body)
-        paper.pack(side="left", fill="both", expand=True)
-        self.machine = tk.Canvas(paper, height=62, background=PAPER, highlightthickness=0)
+        desk = ttk.Frame(body)
+        desk.pack(side="left", fill="both", expand=True)
+        # The toolbar goes in before the paper, which takes whatever height is left.
+        toolbar = ttk.Frame(desk)
+        toolbar.pack(side="bottom", fill="x", pady=px(12, 0))
+        ttk.Label(toolbar, textvariable=self.count, font=("Courier New", 9), foreground=theme.SOFT).pack(side="right")
+        for title, command in (("Style", self.style_dialog), ("Share / export", self.export_menu),
+                               ("First line", self.first_line), ("Mini", self.open_mini)):
+            theme.button(toolbar, title, command).pack(side="left", padx=px(0, 6))
+        self.paper = tk.Frame(desk, background=PAPER, highlightthickness=1, highlightbackground="#cfc7b7",
+                              highlightcolor="#cfc7b7")
+        self.paper.pack(fill="both", expand=True)
+        self.machine = tk.Canvas(self.paper, height=px(68), background=PAPER, highlightthickness=0)
         self.machine.pack(fill="x")
         self.machine.bind("<Configure>", self.draw_machine)
-        self.editor = tk.Text(paper, wrap="word", undo=True, font=("Special Elite", 14), background=PAPER,
-                              foreground=INKS["black"], insertbackground=GREEN, padx=30, pady=22,
-                              relief="flat", borderwidth=0, spacing1=3, spacing3=4)
+        self.machine_key = self.carriage = None
+        self.carriage_x = self.carriage_goal = 0
+        self.stop_carriage = None
+        self.editor = tk.Text(self.paper, wrap="word", undo=True, font=(TYPE, 14), background=PAPER, width=20, height=4,
+                              foreground=INKS["black"], insertbackground=GREEN, padx=px(30), pady=px(14),
+                              selectbackground=GREEN, selectforeground=FIELD,
+                              relief="flat", borderwidth=0, highlightthickness=0, spacing1=px(3), spacing3=px(4))
         self.editor.pack(fill="both", expand=True)
+        self.hint = tk.Label(self.paper, text="Start typing, or use your shortcut and speak.", font=(TYPE, 13),
+                             foreground="#8d8577", background=PAPER, cursor="xterm", justify="left")
+        self.hint.bind("<Button-1>", lambda _event: self.editor.focus_set())
+        self.editor.bind("<Configure>", self.resized)
         self.editor.tag_configure("struck", overstrike=True)
+        self.editor.tag_configure("marker", elide=True)
+        self.editor.bind("<<Copy>>", lambda _event: self.copy_selection())
+        self.editor.bind("<<Cut>>", lambda _event: self.copy_selection(True))
         self.editor.bind("<<Modified>>", self.modified)
         self.editor.bind("<BackSpace>", self.backspace)
         self.editor.bind("<KeyPress>", lambda _event: self.finish_feed())
         self.editor.bind("<Button-1>", lambda _event: self.finish_feed())
+        self.editor.bind("<ButtonRelease-1>", self.draw_machine, add="+")
         self.editor.bind("<KeyRelease>", self.key_release)
         self.editor.edit_modified(False)
-        toolbar = ttk.Frame(paper)
-        toolbar.pack(fill="x", pady=(4, 0))
-        ttk.Label(toolbar, textvariable=self.count, font=("Courier New", 9)).pack(side="right")
-        ttk.Button(toolbar, text="Style", command=self.style_dialog).pack(side="left")
-        ttk.Button(toolbar, text="Share / export", command=self.export_menu).pack(side="left", padx=5)
-        ttk.Button(toolbar, text="First line", command=self.first_line).pack(side="left")
-        ttk.Button(toolbar, text="Mini", command=self.open_mini).pack(side="left", padx=5)
         self.refresh()
         if self.store and self.store.notes:
             active = next((note for note in self.store.notes if note.deletedAt is None), None)
@@ -185,6 +211,46 @@ class TypewriterDesk:
                 return editor
         return None
 
+    @staticmethod
+    def mini_is_plain(note):
+        return (note is not None and note.deletedAt is None and not note.blocks
+                and not any(glyph.get("struck") for glyph in note.glyphs))
+
+    @staticmethod
+    def trim_to_limit(text, limit=LIMIT):
+        count = 0
+        for index, character in enumerate(text):
+            if character != "\n":
+                if count >= limit:
+                    return text[:index]
+                count += 1
+        return text
+
+    def sync_mini(self):
+        if not self.mini_editor or not self.mini_note:
+            return
+        if self.store and self.mini_note not in self.store.notes:
+            self.close_mini(preserve=True, flush=False)
+            return
+        editable = self.mini_is_plain(self.mini_note)
+        expected = self.mini_note.text
+        self.mini_loading = True
+        try:
+            self.mini_editor.configure(state="normal")
+            if self.mini_editor.get("1.0", "end-1c") != expected:
+                cursor = self.mini_editor.index("insert")
+                self.mini_editor.delete("1.0", "end")
+                self.mini_editor.insert("1.0", expected)
+                try:
+                    self.mini_editor.mark_set("insert", cursor)
+                except tk.TclError:
+                    self.mini_editor.mark_set("insert", "end-1c")
+            self.mini_editor.edit_modified(False)
+            self.mini_dirty = False
+            self.mini_editor.configure(state="normal" if editable else "disabled")
+        finally:
+            self.mini_loading = False
+
     def open_mini(self):
         if self.mini is not None:
             self.mini.lift()
@@ -203,17 +269,17 @@ class TypewriterDesk:
                 self.save_preferences()
             self.mini = tk.Toplevel(self.parent)
             self.mini.title("Notype — Mini typewriter")
-            self.mini.geometry("390x240")
+            self.mini.geometry("{}x{}".format(*px(400, 260)))
             self.mini.attributes("-topmost", True)
             self.mini.configure(background=PAPER)
             self.mini.protocol("WM_DELETE_WINDOW", self.close_mini)
-            ttk.Label(self.mini, text="notype  ·  quick letter", font=("Special Elite", 12)).pack(pady=(9, 4))
+            ttk.Label(self.mini, text="notype  ·  quick letter", font=(TYPE, 12), foreground=theme.SOFT).pack(pady=px(11, 2))
             self.mini_editor = tk.Text(self.mini, font=("Special Elite", 13), wrap="word", undo=True,
-                                       background=PAPER, foreground=INKS["black"], padx=14, pady=12, relief="flat")
-            self.mini_editor.insert("1.0", self.mini_note.text)
-            self.mini_editor.edit_modified(False)
-            self.mini_editor.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+                                       background=PAPER, foreground=INKS["black"], padx=px(16), pady=px(10), relief="flat",
+                                       insertbackground=GREEN, highlightthickness=0)
+            self.mini_editor.pack(fill="both", expand=True, padx=px(8), pady=px(0, 8))
             self.mini_editor.bind("<<Modified>>", self.mini_modified)
+            self.sync_mini()
             self.mini_editor.focus_set()
             self.preferences["showWidget"] = True
             self.save_preferences()
@@ -222,20 +288,27 @@ class TypewriterDesk:
             self.error("Could not open the quick letter.")
 
     def mini_modified(self, _event):
-        if not self.mini_editor or not self.mini_editor.edit_modified():
+        if self.mini_loading or not self.mini_editor or not self.mini_editor.edit_modified():
             return
         self.mini_editor.edit_modified(False)
+        self.mini_dirty = True
         self.mini_revision += 1
         self.flush_mini()
 
     def flush_mini(self):
-        if not self.mini_editor or not self.mini_note:
+        if (self.mini_loading or not self.mini_dirty or not self.mini_editor
+                or not self.mini_note or not self.mini_is_plain(self.mini_note)):
             return
-        text = self.mini_editor.get("1.0", "end-1c")
-        if len(text) > LIMIT:
-            self.mini_editor.delete(f"1.0 + {LIMIT} chars", "end-1c")
-            self.mini_editor.edit_modified(False)
-            text = text[:LIMIT]
+        raw_text = self.mini_editor.get("1.0", "end-1c")
+        text = self.trim_to_limit(raw_text, LIMIT)
+        if len(text) < len(raw_text):
+            self.mini_loading = True
+            try:
+                self.mini_editor.delete(f"1.0 + {len(text)} chars", "end-1c")
+                self.mini_editor.edit_modified(False)
+            finally:
+                self.mini_loading = False
+        self.mini_dirty = False
         if self.mini_note.text != text:
             self.mini_note.glyphs = [{"text": character, "struck": False, "jitter": 0} for character in text]
             self.mini_note.blocks = []
@@ -245,11 +318,13 @@ class TypewriterDesk:
                 self.open(self.current)
             self.refresh()
 
-    def close_mini(self, preserve=False):
-        self.flush_mini()
+    def close_mini(self, preserve=False, flush=True):
+        if flush:
+            self.flush_mini()
         if self.mini:
             self.mini.destroy()
         self.mini = self.mini_editor = self.mini_note = None
+        self.mini_loading = self.mini_dirty = False
         if not preserve:
             self.preferences["showWidget"] = False
             self.save_preferences()
@@ -272,7 +347,7 @@ class TypewriterDesk:
             group = date.strftime("%B %Y")
             if group != month:
                 self.list.insert("end", group.upper())
-                self.list.itemconfigure("end", foreground="#81796d", selectbackground=PAPER)
+                self.list.itemconfigure("end", foreground=theme.SOFT, selectbackground=FIELD, selectforeground=theme.SOFT)
                 self.rows.append(None)
                 month = group
             flower = "✳ " if note.flower != "none" else "  "
@@ -282,6 +357,7 @@ class TypewriterDesk:
                 self.list.itemconfigure("end", foreground=note.flower if note.flower != "yellow" else "#ad861c")
         if self.current is not None and self.current in self.rows:
             self.list.selection_set(self.rows.index(self.current))
+        self.delete_button.configure(text="Restore or delete…" if self.trash.get() else "Delete")
 
     def select(self, _event):
         selected = self.list.curselection()
@@ -291,7 +367,14 @@ class TypewriterDesk:
                 return
             if note is not self.current:
                 self.flush()
-                self.open(note)
+                self.turn(note)
+
+    def turn(self, note):
+        """Open a letter as a fresh sheet sliding in."""
+        if self.flow:
+            self.flow.run(self.editor.master, lambda: self.open(note))
+        else:
+            self.open(note)
 
     def open(self, note):
         self.finish_feed()
@@ -301,6 +384,7 @@ class TypewriterDesk:
         self.editor.configure(state="normal")
         self.editor.delete("1.0", "end")
         self.block_tags.clear()
+        self.drawings.clear()
         blocks = {block["id"]: block for block in note.blocks}
         for glyph in note.glyphs:
             if glyph.get("block") in blocks:
@@ -320,7 +404,7 @@ class TypewriterDesk:
         try:
             note = self.store.new(self.preferences.get("defaultStyle")) if self.store else Letter()
             self.trash.set(False)
-            self.open(note)
+            self.turn(note)
             self.editor.focus_set()
         except OSError:
             self.error("Could not create a local letter.")
@@ -352,30 +436,109 @@ class TypewriterDesk:
                     self.editor.edit_modified(False)
                     self.loading = False
             self.refresh()
+            self.sync_mini()
         except OSError:
             self.error("Could not update the library.")
 
     def modified(self, _event):
         if self.loading or not self.editor.edit_modified():
             return
+        self.match_pictures()
         self.editor.edit_modified(False)
         self.revision += 1
+        self.update_hint()
         if self.pending:
             self.parent.after_cancel(self.pending)
         self.pending = self.parent.after(300, self.flush)
 
-    def add_block(self, block, position):
+    def resized(self, event):
+        self.hint.configure(wraplength=max(1, event.width - px(80)))
+        if self.drawings and event.width != self.drawn_width:
+            self.draw_blocks()
+
+    def picture(self, block, progress=1):
+        self.drawn_width = self.editor.winfo_width()
+        width = max(px(160), self.drawn_width - 2 * int(self.editor.cget("padx")) - px(4))
+        size = max(8, round(Font(font=self.editor.cget("font")).metrics("ascent") * 1.1))
+        font = ImageFont.truetype(str(resource_path("Fonts/SpecialElite-Regular.ttf")), size)
+        return render_block(block, width, font, self.editor.cget("background"), self.editor.cget("foreground"), progress)
+
+    def draw_blocks(self):
+        """Redraw every table and diagram to match the paper, ink and width."""
+        if self.stop_sketch:
+            self.stop_sketch()
+        for marker, (block, _old) in list(self.drawings.items()):
+            photo = ImageTk.PhotoImage(self.picture(block), master=self.editor)
+            if self.shown_as(marker) in self.pictures():
+                self.editor.image_configure(self.shown_as(marker), image=photo)
+            self.drawings[marker] = block, photo
+
+    def shown_as(self, marker):
+        return f"drawing{ord(marker)}"
+
+    def pictures(self):
+        return {name for _kind, name, _index in self.editor.dump("1.0", "end", image=True)}
+
+    def match_pictures(self):
+        """Keep each picture and its hidden marker together through deleting, cutting and undo."""
+        pictures = self.pictures() if self.drawings else ()
+        for marker, (_block, photo) in self.drawings.items():
+            name = self.shown_as(marker)
+            position = self.editor.search(marker, "1.0", "end", elide=True)
+            if position and name not in pictures:
+                if "marker" in self.editor.tag_names(position):  # The picture was deleted.
+                    self.editor.delete(position)
+                else:  # Undo brought the marker back.
+                    self.editor.tag_add("marker", position)
+                    self.editor.image_create(position, image=photo, name=name, align="center")
+            elif name in pictures and not position:
+                self.editor.delete(name)
+
+    def written(self, start, end, editor=None):
+        """Text from an editor, with each table and diagram in words."""
+        text = (editor or self.editor).get(start, end)
+        for marker, (block, _photo) in self.drawings.items():
+            text = text.replace(marker, block_text(block))
+        return text
+
+    def copy_selection(self, cut=False):
+        if self.editor.tag_ranges("sel"):
+            self.editor.clipboard_clear()
+            self.editor.clipboard_append(self.written("sel.first", "sel.last"))
+            if cut and self.editor.cget("state") == "normal":
+                self.editor.delete("sel.first", "sel.last")
+        return "break"
+
+    def add_drawing(self, block, position, sketch):
+        marker = chr(0xE000 + len(self.drawings))
+        photo = ImageTk.PhotoImage(self.picture(block, 0 if sketch else 1), master=self.editor)
+        self.drawings[marker] = block, photo
+        position = self.editor.index(position)
+        self.editor.insert(position, marker, ("marker",))
+        self.editor.image_create(position, image=photo, name=self.shown_as(marker), align="center")
+        if sketch:
+            seconds = 1.6 if block["kind"] == "diagram" else .3 + .14 * (len(block["rows"]) + 1)
+            self.stop_sketch = theme.animate(self.editor, seconds * 1000, lambda progress: photo.paste(self.picture(block, progress)))
+            return round(seconds * 1000)
+        return 0
+
+    def add_block(self, block, position, sketch=False):
+        """Returns how long the block takes to draw itself, in milliseconds."""
+        if block["kind"] != "title":
+            return self.add_drawing(block, position, sketch)
         identifier = "block_" + block["id"]
         self.block_tags[identifier] = block
-        font_size = 14 if block["kind"] == "title" else 11
-        self.editor.tag_configure(identifier, font=("Courier New", font_size, "bold" if block["kind"] == "title" else "normal"),
-                                  spacing1=7, spacing3=7)
+        self.editor.tag_configure(identifier, font=(TYPE, 18), justify="center", underline=True, spacing1=px(8), spacing3=px(10))
         self.editor.insert(position, block_text(block), (identifier,))
+        return 0
 
     def insert_composition(self, pieces, start, end, editor=None):
         if editor is self.mini_editor and editor is not None:
+            if str(editor.cget("state")) == "disabled":
+                return False
             editor.delete(start, end)
             editor.insert(start, "\n\n".join(block_text(piece) for piece in pieces))
+            self.mini_dirty = True
             self.flush_mini()
             return True
         if self.editor.cget("state") == "disabled":
@@ -395,12 +558,12 @@ class TypewriterDesk:
         self.feed_next()
         return True
 
-    def apply_feed(self, action):
+    def apply_feed(self, action, sketch=False):
         kind, data = action
         if kind == "text":
             self.editor.insert("insert", data)
-        else:
-            self.add_block(data, "insert")
+            return 0
+        return self.add_block(data, "insert", sketch)
 
     def feed_next(self):
         self.feed_timer = None
@@ -408,17 +571,19 @@ class TypewriterDesk:
             self.editor.edit_separator()
             self.flush()
             return
-        self.apply_feed(self.feed.pop(0))
+        wait = self.apply_feed(self.feed.pop(0), True)
         self.editor.see("insert")
         self.draw_machine()
         if self.sound.get() and (self.current is None or self.current.soundOn):
             self.sounds.emit()
-        self.feed_timer = self.parent.after(24, self.feed_next)
+        self.feed_timer = self.parent.after(max(24, wait), self.feed_next)
 
     def finish_feed(self):
         if self.feed_timer is not None:
             self.parent.after_cancel(self.feed_timer)
             self.feed_timer = None
+            if self.stop_sketch and self.drawings:
+                self.draw_blocks()  # Finish a half-drawn sketch.
         if self.feed:
             for action in self.feed:
                 self.apply_feed(action)
@@ -445,6 +610,13 @@ class TypewriterDesk:
         while position < len(text):
             if text[position] != "\n" and count >= LIMIT:
                 break
+            if text[position] in self.drawings:
+                block = self.drawings[text[position]][0]
+                glyphs.append({"text": "\ufffc", "struck": False, "jitter": 0, "block": block["id"]})
+                attached.append(block)
+                count += 1
+                position += 1
+                continue
             if position in blocks:
                 finish, block = blocks[position]
                 glyphs.append({"text": "\ufffc", "struck": False, "jitter": 0, "block": block["id"]})
@@ -483,6 +655,8 @@ class TypewriterDesk:
             self.count.set(f"{count} / {LIMIT}")
             if changed and self.store:
                 self.store.update(self.current)
+            if self.current is self.mini_note:
+                self.sync_mini()
             self.refresh()
         except OSError:
             self.error("Could not autosave the letter. Export a copy before closing.")
@@ -497,6 +671,9 @@ class TypewriterDesk:
         while self.editor.compare(position, ">=", "1.0"):
             char = self.editor.get(position, f"{position}+1c")
             if not char:
+                return "break"
+            if char in self.drawings:
+                self.editor.delete(position)
                 return "break"
             if "struck" not in self.editor.tag_names(position):
                 if char in (" ", "\n"):
@@ -520,35 +697,113 @@ class TypewriterDesk:
             intensity = self.intensity.get() * .22
             light = (255, int(254 - 55 * warmth), int(245 - 105 * warmth))
             paper = "#" + "".join(f"{int(a * (1 - intensity) + b * intensity):02x}" for a, b in zip(base, light))
-        self.editor.configure(background=paper, foreground=ink, font=("Special Elite", int(12 * style["scale"] / 100)),
-                              padx=int(180 * MARGINS.get(style["margin"], 0.16)))
-        self.machine.configure(background="#bd9570" if self.lamp.get() else paper)
+        self.editor.configure(background=paper, foreground=ink, font=(TYPE, int(12 * style["scale"] / 100)),
+                              padx=px(180 * MARGINS.get(style["margin"], 0.16)))
+        self.paper.configure(background=paper)
+        self.hint.configure(background=paper, foreground=mix(paper, ink, .55), font=(TYPE, int(12 * style["scale"] / 100)))
+        self.draw_blocks()
         self.draw_machine()
         self.count.set(f"{self.current.character_count if self.current else 0} / {LIMIT}")
 
+    def update_hint(self):
+        if self.editor.get("1.0", "1.1").strip("\n") or self.editor.compare("end-1c", "!=", "1.0"):
+            self.hint.place_forget()
+        else:
+            self.hint.place(in_=self.editor, bordermode="outside", x=int(self.editor.cget("padx")) + px(4),
+                            y=int(str(self.editor.cget("pady"))) + px(2))
+
     def draw_machine(self, _event=None):
+        """Render the rail only when its look or size changes; otherwise just move the carriage."""
+        self.update_hint()
         canvas = self.machine
-        canvas.delete("all")
-        if not self.machine_visible.get():
+        paper = self.editor.cget("background")
+        width = max(px(200), canvas.winfo_width())
+        key = (width, paper, self.machine_visible.get(), self.capsule.get(), self.rail.get(), self.curved.get(),
+               self.lamp.get(), self.warmth.get(), self.intensity.get(), self.beam.get())
+        if key != self.machine_key:
+            self.machine_key = key
+            canvas.delete("all")
+            canvas.configure(background=paper, height=px(68) if self.machine_visible.get() else px(4))
+            self.carriage = None
+            if self.machine_visible.get():
+                self.rail_photo = ImageTk.PhotoImage(self.rail_image(width, paper), master=canvas)
+                canvas.create_image(0, 0, image=self.rail_photo, anchor="nw")
+                self.capsule_photo = ImageTk.PhotoImage(self.capsule_image(), master=canvas)
+                self.carriage = canvas.create_image(self.carriage_x, px(32), image=self.capsule_photo)
+        if self.carriage is None:
             return
-        width = max(200, canvas.winfo_width())
-        rail = RAILS.get(self.rail.get(), "#a5a8a7")
-        finish = FINISHES.get(self.capsule.get(), "#694a36")
+        caret = self.editor.bbox("insert")
+        margin = px(56)
+        goal = min(width - margin, max(margin, caret[0] if caret else margin))
+        if goal == self.carriage_goal and _event is None and self.stop_carriage:
+            return
+        if self.stop_carriage:
+            self.stop_carriage()
+        self.carriage_goal, start = goal, self.carriage_x or goal
+
+        def step(progress):
+            self.carriage_x = start + (goal - start) * progress
+            if self.carriage is not None:
+                canvas.coords(self.carriage, round(self.carriage_x), px(32))
+        # A carriage return travels further, so it takes a little longer than a keystroke.
+        self.stop_carriage = theme.animate(canvas, 90 + min(200, abs(goal - start) / theme.scale / 2), step)
+
+    def rail_image(self, width, paper):
+        height, middle = px(68), px(32)
+        image = Image.new("RGB", (width, height), paper)
         if self.lamp.get():
-            beam_width = width * (.25 + .6 * self.beam.get())
-            canvas.create_oval((width - beam_width) / 2, -70, (width + beam_width) / 2, 48,
-                               fill="#e4c395", outline="")
+            glow = Image.new("L", (width, height))
+            beam = width * (.25 + .6 * self.beam.get()) / 2
+            ImageDraw.Draw(glow).ellipse((width / 2 - beam, -height, width / 2 + beam, height * .8),
+                                         fill=int(60 + 130 * self.intensity.get()))
+            glow = glow.filter(ImageFilter.GaussianBlur(px(16)))
+            image.paste(mix("#fff3d8", "#e9b872", self.warmth.get()), mask=glow)
+        draw = ImageDraw.Draw(image)
         if self.curved.get():
-            canvas.create_oval(0, 20, width, 76, fill="#c7bdac", outline="")
-        canvas.create_rectangle(0, 26, width, 42, fill="#5a5750", outline="")
-        canvas.create_rectangle(0, 28, width, 38, fill=rail, outline="")
-        canvas.create_line(0, 29, width, 29, fill="#f2f2e9", width=2)
-        canvas.create_line(0, 38, width, 38, fill="#4a4841", width=2)
-        typed_count = len(self.editor.get("1.0", "end-1c")) if hasattr(self, "editor") else 0
-        center = min(width - 45, max(45, 45 + (typed_count % 50) * (width - 90) / 50))
-        canvas.create_oval(center - 36, 11, center + 36, 47, fill=finish, outline="#3d352b", width=2)
-        canvas.create_text(center, 28, text="notype", fill="#f4efe5", font=("Courier New", 9, "bold"))
-        canvas.create_oval(center + 24, 23, center + 29, 28, fill="#66b99f", outline="")
+            # The sheet rolls out from under the bar, so it darkens towards it.
+            shade = Image.new("L", (1, height))
+            for y in range(height):
+                shade.putpixel((0, y), max(0, int(58 * (1 - abs(y - middle) / px(30)))))
+            image.paste("#4b4335", mask=shade.resize((width, height)))
+        half = px(6)
+        metal = RAILS.get(self.rail.get(), "#a5a8a7")
+        for y in range(-half, half + 1):
+            place = (y + half) / (2 * half)
+            tone = mix(metal, "#ffffff", .75 * (1 - abs(place - .28) / .28)) if place < .56 else mix(metal, "#1d1b18", (place - .56) * 1.3)
+            draw.line((0, middle + y, width, middle + y), fill=tone)
+        draw.line((0, middle - half - 1, width, middle - half - 1), fill="#6f6a60")
+        draw.line((0, middle + half + 1, width, middle + half + 1), fill="#3a362f")
+        return image
+
+    def capsule_image(self):
+        zoom, (width, height) = 4, px(84, 34)
+        pad = px(6)
+        size = ((width + 2 * pad) * zoom, (height + 2 * pad) * zoom)
+        finish = FINISHES.get(self.capsule.get(), "#694a36")
+        shape = Image.new("L", size)
+        frame = (pad * zoom, pad * zoom, (pad + width) * zoom, (pad + height) * zoom)
+        ImageDraw.Draw(shape).rounded_rectangle(frame, height * zoom // 2, fill=255)
+        column = Image.new("RGB", (1, size[1]))
+        for y in range(size[1]):
+            place = min(1, max(0, (y / zoom - pad) / height))
+            column.putpixel((0, y), ImageColor.getrgb(mix(mix(finish, "#ffffff", .30), mix(finish, "#000000", .38), place)))
+        image = Image.new("RGBA", size)
+        shadow = shape.filter(ImageFilter.GaussianBlur(px(2) * zoom))
+        image.paste((30, 24, 16, 255), (0, px(2) * zoom), shadow.point(lambda value: value * 2 // 5))
+        body = column.resize(size).convert("RGBA")
+        body.putalpha(shape)
+        image.alpha_composite(body)
+        light = sum(ImageColor.getrgb(finish)) > 480
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype(str(resource_path("Fonts/SpecialElite-Regular.ttf")), px(14) * zoom)
+        except OSError:
+            font = ImageFont.load_default()
+        draw.text((size[0] // 2 - px(3) * zoom, size[1] // 2 + px(1) * zoom), "notype", font=font, anchor="mm",
+                  fill="#3a2f24" if light else "#f4efe5")
+        x, y, dot = (pad + width - px(13)) * zoom, size[1] // 2, px(2) * zoom
+        draw.ellipse((x - dot, y - dot, x + dot, y + dot), fill="#4fc79e")
+        return image.resize((width + 2 * pad, height + 2 * pad), Image.Resampling.LANCZOS)
 
     def style_dialog(self):
         if self.current is None:
@@ -558,42 +813,45 @@ class TypewriterDesk:
         dialog = tk.Toplevel(self.parent)
         dialog.title("Letter settings")
         dialog.transient(self.parent.winfo_toplevel())
-        frame = ttk.Frame(dialog, padding=16)
+        dialog.configure(background=theme.CREAM)
+        dialog.resizable(False, False)
+        frame = ttk.Frame(dialog, padding=px(22, 14, 22, 18))
         frame.pack(fill="both", expand=True)
+        left, right = ttk.Frame(frame), ttk.Frame(frame)
+        for column in (0, 1):
+            frame.columnconfigure(column, minsize=px(310))
+        left.grid(row=0, column=0, sticky="new", padx=px(0, 18))
+        right.grid(row=0, column=1, sticky="new")
         variables = {}
         options = {"paper": tuple(PAPERS), "ink": tuple(INKS), "ribbon": ("fresh", "seasoned", "worn", "clean"),
                    "scale": (100, 125, 150), "margin": tuple(MARGINS), "format": tuple(FORMATS),
                    "flower": FLOWERS, "stamp": STAMPS}
-        for name, values in options.items():
-            row = ttk.Frame(frame)
-            row.pack(fill="x", pady=3)
-            default = getattr(self.current, name) if name in ("format", "flower", "stamp") else self.current.style[name]
-            variable = tk.StringVar(value=default)
-            variables[name] = variable
-            ttk.Label(row, text=name.title()).pack(side="left")
-            ttk.Combobox(row, textvariable=variable, values=values, state="readonly", width=18).pack(side="right")
-        for label, variable, values in (("Correction", self.correction, ("Erase", "Strike through")),
-                                        ("Capsule", self.capsule, tuple(FINISHES)), ("Rail", self.rail, tuple(RAILS))):
-            row = ttk.Frame(frame)
-            row.pack(fill="x", pady=3)
-            ttk.Label(row, text=label).pack(side="left")
-            ttk.Combobox(row, textvariable=variable, values=values, state="readonly", width=18).pack(side="right")
+
+        def choice(card, label, variable, values):
+            card.row(label).add(theme.combobox(card, variable, values, state="readonly", width=16))
         margin_rule = tk.BooleanVar(value=self.current.style["printedMargin"])
         use_default = tk.BooleanVar(value=False)
-        ttk.Checkbutton(frame, text="Printed margin", variable=margin_rule).pack(anchor="w")
-        ttk.Checkbutton(frame, text="Use this style for new letters", variable=use_default).pack(anchor="w")
-        ttk.Checkbutton(frame, text="Desk lamp", variable=self.lamp).pack(anchor="w")
-        ttk.Checkbutton(frame, text="Show typewriter machine", variable=self.machine_visible).pack(anchor="w")
-        ttk.Checkbutton(frame, text="Curved paper", variable=self.curved).pack(anchor="w")
-        ttk.Checkbutton(frame, text="Typewriter sounds", variable=self.sound).pack(anchor="w")
-        ttk.Checkbutton(frame, text="Carriage bell", variable=self.bell).pack(anchor="w")
         sound_on = tk.BooleanVar(value=self.current.soundOn)
-        ttk.Checkbutton(frame, text="Sound on this letter", variable=sound_on).pack(anchor="w")
-        for label, variable in (("Lamp warmth", self.warmth), ("Lamp intensity", self.intensity), ("Lamp beam", self.beam)):
-            row = ttk.Frame(frame)
-            row.pack(fill="x")
-            ttk.Label(row, text=label).pack(side="left")
-            ttk.Scale(row, from_=0, to=1, variable=variable, orient="horizontal").pack(side="right", fill="x", expand=True)
+        card = theme.section(left, "This letter")
+        for name, values in options.items():
+            default = getattr(self.current, name) if name in ("format", "flower", "stamp") else self.current.style[name]
+            variables[name] = tk.StringVar(value=default)
+            choice(card, name.title(), variables[name], values)
+        card.switch("Printed margin", margin_rule)
+        card.switch("Sound on this letter", sound_on)
+        card.switch("Use this style for new letters", use_default)
+        card = theme.section(right, "Typewriter")
+        for label, variable, values in (("Correction", self.correction, ("Erase", "Strike through")),
+                                        ("Capsule", self.capsule, tuple(FINISHES)), ("Rail", self.rail, tuple(RAILS))):
+            choice(card, label, variable, values)
+        for label, variable in (("Show typewriter machine", self.machine_visible), ("Curved paper", self.curved),
+                                ("Typewriter sounds", self.sound), ("Carriage bell", self.bell)):
+            card.switch(label, variable)
+        card = theme.section(right, "Desk lamp")
+        card.switch("Lamp on", self.lamp)
+        for label, variable in (("Warmth", self.warmth), ("Intensity", self.intensity), ("Beam", self.beam)):
+            card.row(label).add(ttk.Scale(card, from_=0, to=1, variable=variable, style="Card.Horizontal.TScale", length=px(150)))
+
         def apply():
             for name, variable in variables.items():
                 value = int(variable.get()) if name == "scale" else variable.get()
@@ -611,7 +869,7 @@ class TypewriterDesk:
             self.save_preferences()
             self.refresh()
             dialog.destroy()
-        ttk.Button(frame, text="Apply", command=apply).pack(anchor="e", pady=(12, 0))
+        theme.button(frame, "Apply", apply, "Primary.").grid(row=1, column=1, sticky="e")
 
     def first_line(self):
         lines = ("Dear future me,", "It started with a sound.", "Here is what I know so far:",

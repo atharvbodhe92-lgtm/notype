@@ -9,7 +9,10 @@ from tkinter import filedialog, ttk
 
 from PIL import Image
 
+from dictionary import terms
 from provider import ProviderError, cleanup, summarize_context
+import theme
+from theme import SANS, px
 
 
 class PromptLab:
@@ -18,27 +21,28 @@ class PromptLab:
         self.responses = queue.Queue()
         self.window = tk.Toplevel(app.root)
         self.window.title("Prompt test")
-        self.window.geometry("630x520")
+        self.window.geometry("{}x{}".format(*px(680, 620)))
         self.window.transient(app.root)
-        frame = ttk.Frame(self.window, padding=18)
+        self.window.configure(background=theme.CREAM)
+        frame = ttk.Frame(self.window, padding=px(24, 18))
         frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text="Prompt test", style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(frame, text="Enter a sample dictation and optional context. Your sample is sent only when you run a test.",
-                  wraplength=560).pack(anchor="w", pady=(5, 8))
-        self.sample = tk.Text(frame, height=5, wrap="word", font=("Figtree", 11))
+        ttk.Label(frame, text="Prompt test", style="Title.TLabel").pack(anchor="w")
+        theme.wrapped(frame, "Enter a sample dictation and optional context. Your sample is sent only when you run a test.",
+                      "Hint.").pack(fill="x", pady=px(2, 12))
+        self.sample = theme.text(frame, 4)
         self.sample.insert("1.0", "Um, this is a synthetic sample for testing.")
-        self.sample.pack(fill="both", expand=True)
-        ttk.Label(frame, text="Optional context").pack(anchor="w", pady=(8, 4))
-        self.context = tk.Text(frame, height=3, wrap="word", font=("Figtree", 10))
-        self.context.pack(fill="both", expand=True)
+        self.sample.master.pack(fill="both", expand=True)
+        ttk.Label(frame, text="Optional context").pack(anchor="w", pady=px(12, 6))
+        self.context = theme.text(frame, 3, (SANS, 10))
+        self.context.master.pack(fill="both", expand=True)
         actions = ttk.Frame(frame)
-        actions.pack(fill="x", pady=(8, 6))
-        ttk.Button(actions, text="Test cleanup prompt", command=self.test_cleanup).pack(side="left")
-        ttk.Button(actions, text="Test vision prompt with image…", command=self.test_image).pack(side="left", padx=8)
+        actions.pack(fill="x", pady=px(12, 10))
+        theme.button(actions, "Test cleanup prompt", self.test_cleanup, "Primary.").pack(side="left")
+        theme.button(actions, "Test vision prompt with image…", self.test_image).pack(side="left", padx=px(8))
         self.status = tk.StringVar(value="Ready")
-        ttk.Label(frame, textvariable=self.status).pack(anchor="w")
-        self.output = tk.Text(frame, height=5, wrap="word", font=("Figtree", 11))
-        self.output.pack(fill="both", expand=True, pady=(3, 0))
+        ttk.Label(actions, textvariable=self.status, style="Hint.TLabel").pack(side="left", padx=px(4))
+        self.output = theme.text(frame, 4)
+        self.output.master.pack(fill="both", expand=True)
         self.window.after(100, self.poll)
 
     def provider(self):
@@ -62,9 +66,10 @@ class PromptLab:
         sample = self.sample.get("1.0", "end-1c")
         context = self.context.get("1.0", "end-1c")
         model = self.app.options["cleanup_model"].get()
-        vocabulary = self.app.vocabulary.get("1.0", "end-1c")
+        vocabulary = "\n".join(terms(self.app.vocabulary.get("1.0", "end-1c")))
         prompt = self.app.prompt.get("1.0", "end-1c")
-        self.run(lambda: cleanup(sample, key, base, model, vocabulary=vocabulary, context=context, custom_prompt=prompt))
+        self.run(lambda: cleanup(sample, key, base, model, vocabulary=vocabulary, context=context, custom_prompt=prompt,
+                                 smart_format=self.app.options["smart_format"].get()))
 
     def test_image(self):
         selected = filedialog.askopenfilename(parent=self.window, filetypes=[("Images", "*.png *.jpg *.jpeg *.webp")])

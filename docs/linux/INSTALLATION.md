@@ -8,6 +8,34 @@ dictating; keep focus/text/caret unchanged until completion. Brave compatibility
 and physical GNOME shortcut delivery remain unverified. Use Copy when delivery is
 unavailable; check the target first when a write is reported as unconfirmed.
 
+## Applications and automatic insertion
+
+| Application | Delivery | Requirement |
+| --- | --- | --- |
+| GTK 4 (GNOME Text Editor) | Direct, verified | None |
+| Firefox | Direct, verified | Desktop accessibility on, then restart Firefox |
+| Chrome, Chromium | Portal paste, verified | Portal paste authorized; Chrome started with `--force-renderer-accessibility` |
+| Chrome without that flag | Portal paste, unverified | Also enable "paste when an application does not report its focused field" |
+| Electron editors (VS Code, Cursor) | Expected as Chrome, not tested | As Chrome |
+| Terminals | Never | Use Copy |
+
+Desktop accessibility is a session-wide setting that Notype does not change itself:
+
+```sh
+gsettings set org.gnome.desktop.interface toolkit-accessibility true
+```
+
+For portal paste choose Authorize portal paste in Settings, turn on both Allow Remote
+Interaction and Allow Clipboard Access in the desktop dialog, keep Remember This
+Selection ticked, choose Share, then tick the option in Notype and Save.
+
+Settings saved by this version contain new fields that older builds reject.
+
+To diagnose shortcuts or insertion, quit Notype and start it from a terminal with
+`NOTYPE_DEBUG=1`. The output contains no dictated text.
+
+## Release state
+
 No Linux release has been published. Current packages are local development
 artifacts for the build-host distribution, not portable release downloads.
 Initial target is x86_64 Ubuntu/Debian. The practical order is Debian package,

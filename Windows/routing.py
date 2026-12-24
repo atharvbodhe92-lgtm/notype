@@ -14,11 +14,20 @@ LEADING_UNSEPARATED = re.compile(r"^" + FILLER + VERB + PRONOUN + r"\s+" + PREPO
                                  r"\s+(?:the\s+)?(.+)$", re.I)
 WRAPPED = re.compile(r"^" + FILLER + VERB + r"\s+(.+?)\s+" + PREPOSITION +
                      r"\s+(?:the\s+)?" + TARGET + r"[\s.!?]*$", re.I)
-TRAILING = re.compile(r"^(.+?)[\s,.;:]+(?:and\s+)?(?:then\s+)?" + VERB + PRONOUN +
+# The trailing command must start its own clause, after punctuation or "then".
+# Otherwise "I'll send it to Slack" or "Please don't paste this in Slack" would
+# send "I'll" or "Please don't" to Slack.
+TRAILING = re.compile(r"^(.+?)(?:\s*[,.;:]+\s*|(?<=[!?])\s+|\s+(?=(?:and\s+)?then\s))(?:and\s+)?(?:then\s+)?" +
+                      VERB + PRONOUN +
                       r"\s+" + PREPOSITION + r"\s+(?:the\s+)?" + TARGET + r"[\s.!?]*$", re.I)
 
 TERMINALS = ("windowsterminal", "cmd", "powershell", "pwsh", "conhost", "wt", "wezterm-gui", "alacritty", "warp")
 BROWSERS = ("chrome", "msedge", "firefox", "brave", "opera")
+CHATS = ("discord", "slack", "whatsapp", "whatsapp.root", "telegram", "signal", "messenger", "ms-teams", "teams")
+MAILS = ("outlook", "olk", "thunderbird", "hxoutlook")
+EDITORS = ("code", "cursor", "windsurf", "devenv", "sublime_text", "pycharm64", "idea64", "webstorm64", "rider64", "zed")
+CHAT_TITLES = re.compile(r"\b(whatsapp|discord|slack|telegram|messenger|microsoft teams)\b", re.I)
+MAIL_TITLES = re.compile(r"\b(gmail|outlook|proton mail|yahoo mail)\b", re.I)
 ALIASES = {
     "terminal": TERMINALS, "command line": TERMINALS, "shell": TERMINALS,
     "command prompt": ("cmd", "conhost"), "powershell": ("powershell", "pwsh"),
@@ -26,7 +35,17 @@ ALIASES = {
     "visual studio code": ("code",), "vscode": ("code",),
     "word": ("winword",), "notepad": ("notepad",), "outlook": ("outlook", "olk"),
     "whatsapp": ("whatsapp",), "slack": ("slack",), "cursor": ("cursor",),
+    "teams": ("ms-teams", "teams"), "microsoft teams": ("ms-teams", "teams"),
+    "powerpoint": ("powerpnt",), "visual studio": ("devenv",),
 }
+
+
+def place(process, title):
+    """The kind of writing an app is for: chat, email, code, or nothing in particular."""
+    process = process.lower()
+    if process in BROWSERS:
+        return "chat" if CHAT_TITLES.search(title) else "email" if MAIL_TITLES.search(title) else ""
+    return "chat" if process in CHATS else "email" if process in MAILS else "code" if process in EDITORS else ""
 
 
 @dataclass(frozen=True)
@@ -105,9 +124,17 @@ def route_transcript(text, apps):
                 key = key[:-len(suffix)]
         if key in ("google", "google search", "google com"):
             return Route(payload, google=True)
-        names = ALIASES.get(key, (key,))
+        names = [normalize(name).replace(" ", "") for name in ALIASES.get(key, (key,))]
+        processes = [(app, re.sub(r"(?<=[a-z])(?:64|32)$", r" \g<0>", normalize(app.name).replace("_", " ")))
+                     for app in apps]
         for name in names:
-            for app in apps:
-                if normalize(app.name).replace(" ", "") == normalize(name).replace(" ", ""):
+            for app, process in processes:
+                if process.replace(" ", "") == name:
+                    return Route(payload, app)
+        # Whole leading words only: "sublime" matches sublime_text, "pycharm" matches pycharm64,
+        # but "zoo" does not match Zoom.
+        if len(key) >= 3:
+            for app, process in processes:
+                if process.startswith(key + " "):
                     return Route(payload, app)
     return None

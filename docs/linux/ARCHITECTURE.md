@@ -23,7 +23,7 @@ with detailed investigation of these areas:
 | TranscriptionService | OpenAI multipart `/audio/transcriptions`, separate URL/key, model/language, 20s configurable timeout. Whisper uses verbose JSON; other models use JSON. Linux ports this contract and rejects malformed success responses. |
 | RealtimeTranscriptionService | WebSocket session configuration, PCM appends, commit/finalization and fallback. Deferred, not represented as working. |
 | PostProcessingService | Literal cleanup, selected-text transformation, custom prompts, vocabulary, output-language directives, model fallback and cooldowns. Linux copies the two default prompts verbatim from source and implements one-model processing with visible raw/source fallback. |
-| TranscriptTextCore | Conservative stock-phrase suppression only with no-speech evidence, subtitle credit matching and instruction-execution/output guards. Linux ports initial stock phrases and a subset of output guards; broader multilingual parity remains. |
+| TranscriptTextCore | Conservative stock-phrase suppression only with no-speech evidence, subtitle credit matching and instruction-execution/output guards. Linux ports the stock phrases, the subtitle credit catalog and a subset of output guards; diacritic-insensitive credit matching and the remaining guards remain. |
 | ShortcutCore / HotkeyManager | Exact matching, sided modifiers, hold/toggle transitions, latch, optional double-tap and per-shortcut cleanup. Linux has portal activation/deactivation with tested hold/toggle/repeat rules; desktop owns actual conflict resolution. |
 | AppContextService | Accessibility metadata/selected text and optional screenshot/context inference. Linux does not silently replicate capture; explicit supplied text is the current fallback. |
 | AppTextInsertionCore / Target | Validated field snapshots, direct writes, paste fallback and duplicate suppression. Linux ports conservative target validation through opt-in AT-SPI; it refuses cross-window delivery and uses explicit Copy fallback. |
@@ -86,6 +86,20 @@ rejects working GTK fields. A real GTK Wayland regression covers this compatibil
 Snapshots remain local and are not provider context. RPCs have finite deadlines.
 There is no atomic compare-and-insert API; a late write or concurrent target change
 is a documented remaining risk. No cross-window original-field delivery is claimed.
+
+`shortcuts::KeyTracker` sits between the portal and the recording state. GNOME Shell
+50 sends `Deactivated` only if the main key is released before every modifier, and
+repeats `Activated` at the keyboard repeat rate while a shortcut is held. The tracker
+uses event timestamps and the desktop's repeat settings to emit one press and one
+release per physical press: activations that match the repeat pattern are ignored, and
+a release is inferred when expected repeats stop. Without known repeat settings
+nothing is inferred until a repeat stream has been observed. All portal signals share
+one stream, so a queued press cannot overtake an earlier release.
+
+`paste.rs` is the consent-based fallback for fields without EditableText, which
+Chromium never implements. RemoteDesktop supplies Ctrl+V and its Clipboard companion
+supplies the text, because GNOME silently ignores clipboard changes from an unfocused
+Wayland client. A session is opened per result with a stored restore token.
 
 `tray.rs` implements StatusNotifierItem and dbusmenu using the existing zbus dependency.
 GTK owns a GApplication hold for optional close-to-background, explicit Quit cleanup,

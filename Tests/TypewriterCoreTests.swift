@@ -47,6 +47,18 @@ enum TypewriterCoreTests {
         // Line endings and tabs are normalized.
         TestSupport.expectEqual(TypewriterCore.normalized("a\r\nb\rc\td"), "a\nb\nc    d")
 
+        // A paste lands whole in one call (issue #21), normalized, and reports overflow.
+        var pasted: [TypedGlyph] = []
+        let pasteResult = TypewriterCore.paste("Dear Sam,\r\nsee you\tsoon", into: &pasted, jitter: { 0 })
+        TestSupport.expectEqual(pasteResult.typed, 25)
+        TestSupport.expectEqual(pasteResult.overflow, false)
+        TestSupport.expectEqual(TypewriterCore.plainText(pasted), "Dear Sam,\nsee you    soon")
+        var nearlyFull: [TypedGlyph] = []
+        TypewriterCore.type(String(repeating: "x", count: TypewriterCore.characterLimit - 3), into: &nearlyFull)
+        let overflowing = TypewriterCore.paste("abcdef", into: &nearlyFull)
+        TestSupport.expectEqual(overflowing.typed, 3)
+        TestSupport.expectEqual(overflowing.overflow, true)
+
         // Titles come from the first non-empty line of live text.
         var note = TypewriterNote()
         TestSupport.expectEqual(note.title, "Blank page")

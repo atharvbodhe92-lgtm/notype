@@ -1,3 +1,4 @@
+from concurrent.futures import Future
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +16,32 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual((result.text, result.app), ("git status", terminal))
         self.assertTrue(result.terminal)
         self.assertIsNone(route_transcript("Let's discuss this in Terminal", [terminal]))
+
+    def test_route_to_apps_whose_process_name_differs_from_the_spoken_name(self):
+        apps = [RunningApp("ms-teams", 1), RunningApp("POWERPNT", 2), RunningApp("sublime_text", 3),
+                RunningApp("pycharm64", 4), RunningApp("notepad", 5)]
+        for spoken, app in (("Send this to Teams, synthetic update", apps[0]),
+                            ("Paste it in PowerPoint: synthetic title", apps[1]),
+                            ("Type it in Sublime, synthetic note", apps[2]),
+                            ("Write it in PyCharm, synthetic comment", apps[3]),
+                            ("Type it in Notepad, synthetic line", apps[4])):
+            self.assertEqual(route_transcript(spoken, apps).app, app, spoken)
+        self.assertIsNone(route_transcript("Send this to Te, synthetic update", apps))
+        self.assertIsNone(route_transcript("Type it in Notes, synthetic line", apps))
+
+    def test_trailing_command_needs_its_own_clause(self):
+        slack, terminal = RunningApp("slack", 1), RunningApp("WindowsTerminal", 2)
+        apps = [slack, terminal]
+        for said, text, app in (("Running late, sorry! Send it to Slack.", "Running late, sorry!", slack),
+                                ("git status, type it in the terminal.", "git status", terminal),
+                                ("Standup moved to eleven; send it to Slack.", "Standup moved to eleven", slack),
+                                ("npm run dev then type it in the terminal", "npm run dev", terminal)):
+            result = route_transcript(said, apps)
+            self.assertEqual((result.text, result.app), (text, app), said)
+        for said in ("I'll send it to Slack.", "Please don't paste this in Slack.",
+                     "Don't type it in the terminal.", "Let me know before you send this to Slack.",
+                     "I need to send it to Slack.", "If you want, I can paste it in Slack."):
+            self.assertIsNone(route_transcript(said, apps), said)
 
     def test_google_and_macros(self):
         self.assertTrue(route_transcript("Search green apples on Google", []).google)
@@ -34,6 +61,23 @@ class PipelineTests(unittest.TestCase):
     def test_edit_failure_does_not_return_instruction_as_replacement(self, _):
         with self.assertRaises(ProviderError):
             process_text("make shorter", Settings(edit_mode=True), "test", Snapshot(selected="Synthetic"), "Global")
+
+    @patch("pipeline.cleanup", return_value="Clean")
+    def test_smart_format_is_off_where_line_breaks_are_unsafe(self, cleanup):
+        for settings, snapshot, expected in ((Settings(), Snapshot(), True), (Settings(), Snapshot(terminal=True), False),
+                                             (Settings(insertion_method="Unicode typing"), Snapshot(), False)):
+            process_text("raw text", settings, "test", snapshot, "Global")
+            self.assertIs(cleanup.call_args.kwargs["smart_format"], expected)
+
+    @patch("pipeline.CONTEXT_WAIT", 0)
+    @patch("pipeline.cleanup", return_value="Clean")
+    def test_unfinished_screenshot_summary_never_delays_text(self, cleanup):
+        summary = Future()
+        process_text("raw text", Settings(), "test", Snapshot(nearby="near", image="x", summary=summary), "Global")
+        self.assertEqual(cleanup.call_args.kwargs["context"], "near")
+        summary.set_result("summary")
+        process_text("raw text", Settings(), "test", Snapshot(nearby="near", image="x", summary=summary), "Global")
+        self.assertEqual(cleanup.call_args.kwargs["context"], "summary")
 
     @patch("pipeline.cleanup")
     def test_macro_does_not_call_cleanup(self, cleanup):

@@ -32,8 +32,11 @@ def is_subtitle_credit(text):
 
 
 def hallucination(text, payload):
-    if normalize(text) not in NORMALIZED_HALLUCINATIONS and not is_subtitle_credit(text):
-        return False
+    return (normalize(text) in NORMALIZED_HALLUCINATIONS or is_subtitle_credit(text)) and silent(payload)
+
+
+def silent(payload):
+    """True when the speech model itself doubts that every segment contains speech."""
     segments = payload.get("segments")
     if not isinstance(segments, list) or not segments:
         return False
@@ -56,8 +59,14 @@ def sanitize_cleanup(text, exact_translation=False, edit=False):
     return "" if not exact_translation and result == "EMPTY" else result
 
 
+# Taking something back legitimately removes most of what was said.
+CORRECTED = re.compile(r"\b(?:scratch|delete|strike|forget|never ?mind) (?:all )?(?:that|this|it)\b|\bstart (?:over|again)\b"
+                       r"|\bno,? (?:wait|actually|sorry)\b|\bwait,? no\b|\bactually,? no\b|\bmake that\b|\bor rather\b", re.I)
+TAKEN_BACK = re.compile(r"\b(?:scratch|delete|strike|forget|never ?mind)(?: all)? (?:that|this|it)\W*$", re.I)
+
+
 def distrust_empty(raw):
-    return sum(character.isalnum() for character in raw) >= 60
+    return not TAKEN_BACK.search(raw) and sum(character.isalnum() for character in raw) >= 60
 
 
 def passages(text):
@@ -68,6 +77,13 @@ def passages(text):
 def echoes_prompt(output, raw, prompt_parts):
     unspoken = passages(output) - passages(raw)
     return bool(unspoken and any(unspoken & passages(part) for part in prompt_parts if part))
+
+
+def leads_with_preamble(text):
+    # Cleanup drops leading filler and false starts ("Um, sure, I can", "I, I can"),
+    # so a preamble the speaker said may sit a few words into the raw transcript.
+    words = text.split()
+    return any(PREAMBLE.match(" ".join(words[index:])) for index in range(min(4, len(words))))
 
 
 def significant_tokens(text):
@@ -82,5 +98,5 @@ def executed_instruction(raw, cleaned, language=""):
     if not raw_tokens or not cleaned_tokens or not raw_markers:
         return False
     overlap = len(raw_tokens & cleaned_tokens) / len(raw_tokens)
-    return bool(PREAMBLE.match(cleaned) and not PREAMBLE.match(raw) or
-                not (raw_markers & cleaned_tokens) and overlap < 0.35)
+    return bool(PREAMBLE.match(cleaned) and not leads_with_preamble(raw) or
+                not CORRECTED.search(raw) and not (raw_markers & cleaned_tokens) and overlap < 0.35)

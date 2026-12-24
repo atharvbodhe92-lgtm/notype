@@ -7,10 +7,6 @@ from PIL import Image
 
 from letters import resource_path
 
-CREAM = "#ece7dc"
-INK = "#2a2825"
-GREEN = "#034f46"
-
 
 def register_fonts():
     gdi32 = ct.WinDLL("gdi32", use_last_error=True)

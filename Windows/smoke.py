@@ -14,6 +14,7 @@ import settings
 from branding import app_icon, register_fonts
 from letters import resource_path
 from onboarding import Onboarding, STEPS
+import theme
 
 
 def desktop_smoke(app_class):
@@ -37,6 +38,7 @@ def desktop_smoke(app_class):
     finally:
         user32.DestroyWindow(handle)
     assert text_unidecode.unidecode("स")
+    assert settings.credential_store().get_password("Notype synthetic self-test", "missing") is None
     register_fonts()
     assert app_icon() is not None
     assert resource_path("Fonts/SpecialElite-Regular.ttf").is_file()
@@ -49,6 +51,7 @@ def desktop_smoke(app_class):
                   hold="Ctrl+Alt+F24", toggle="Ctrl+Alt+F23", paste="Ctrl+Alt+F22",
                   alert_sounds=False, auto_update_checks=False)),
               patch.object(sys.modules[app_class.__module__], "load_keys", return_value=["", ""])):
+            theme.enable_dpi()
             window = tk.Tk()
             window.withdraw()
             app = app_class(window)
@@ -65,6 +68,18 @@ def desktop_smoke(app_class):
             app.typewriter.finish_feed()
             app.typewriter.flush()
             assert len(app.typewriter.current.blocks) == 2
+            for page in app.tabs.tabs():
+                app.tabs.select(page)
+                window.update_idletasks()
+            assert not app.typewriter.parent.winfo_viewable()
+            app.overlay.show(None, app.settings)
+            for change in (app.overlay.process, app.overlay.finish, app.overlay.hide):
+                app.overlay.tick()
+                change()
+                app.overlay.tick()
+            with patch.object(theme, "motion_enabled", return_value=False):
+                app.overlay.tick()
+            assert not app.overlay.visible
             wizard = Onboarding(app)
             for step in range(1, len(STEPS)):
                 wizard.step = step

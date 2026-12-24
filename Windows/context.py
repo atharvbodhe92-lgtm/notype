@@ -1,12 +1,18 @@
 """Best-effort UI Automation context and guarded original-field activation."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import base64
+from concurrent.futures import Future
 import hashlib
 import io
 import threading
 
-from windows_input import NativeField, activate_window, focused_target, native_field, native_password, user32, window_metadata
+from provider import TEXT_ONLY_MODELS, ProviderError, summarize_context
+from windows_input import (NativeField, activate_window, focused_target, native_char_bounds,
+                           native_field, native_password, user32, window_metadata)
+
+
+FIELD_LIMIT = 20_000
 
 
 @dataclass(frozen=True)
@@ -19,6 +25,10 @@ class Snapshot:
     fingerprint: str = ""
     native: NativeField | None = None
     image: str = ""
+    terminal: bool = False
+    title: str = field(default="", compare=False, repr=False)  # Where dictation began; kept in memory only.
+    place: str = ""  # The kind of app: chat, email or code.
+    summary: object = field(default=None, compare=False, repr=False)  # A Future, while a screenshot is summarized.
     control: object = field(default=None, compare=False, repr=False)
 
 
@@ -42,10 +52,11 @@ def capture(target, context=False, edit=False, original=False, retain_control=Fa
     if native_password(target):
         return Snapshot(target, password=True)
     native = native_field(target) if original or edit or context else None
+    native_bounds = native_char_bounds(native[1], native[0].selection, native[0].richedit) if native else None
     selected_native = ""
-    if native and edit:
-        start, end = native[0].selection
-        selected_native = native[1].encode("utf-16-le")[start * 2:end * 2].decode("utf-16-le", errors="replace")
+    if native and edit and native_bounds is not None:
+        start, end = native_bounds
+        selected_native = native[1][start:end]
         if len(selected_native) > 8000:
             selected_native = ""
     try:
@@ -82,8 +93,8 @@ def capture(target, context=False, edit=False, original=False, retain_control=Fa
                             if context:
                                 nearby = local_text
                 if context:
-                    if not nearby and native:
-                        start = native[0].selection[0]
+                    if not nearby and native and native_bounds is not None:
+                        start = native_bounds[0]
                         nearby = native[1][max(0, start - 800):start + 800]
                     app, title = window_metadata(target)
                     nearby = f"Application: {app}\nWindow: {title}\nField: {control.Name[:200]}\nNearby text: {nearby}"
@@ -94,6 +105,45 @@ def capture(target, context=False, edit=False, original=False, retain_control=Fa
     except Exception:
         # Some apps expose no UI Automation provider or become unavailable.
         return Snapshot(target, selected=selected_native, native=native[0] if native else None)
+
+
+def field_text(target):
+    """The focused field's text for learning corrections, or None when it is protected, long or no longer focused."""
+    if not target or focused_target() != target or native_password(target):
+        return None
+    native = native_field(target)
+    if native:
+        return native[1]
+    try:
+        import uiautomation as uia
+        with uia.UIAutomationInitializerInThread():
+            control = uia.GetFocusedControl()
+            if not control or control.IsPassword:
+                return None
+            pattern = control.GetPattern(uia.PatternId.TextPattern)
+            if pattern:
+                text = pattern.DocumentRange.GetText(FIELD_LIMIT + 1)
+            else:
+                pattern = control.GetPattern(uia.PatternId.ValuePattern)
+                text = pattern.Value if pattern else ""
+            # shortcut: long documents are skipped, read around the caret if learning is wanted there.
+            return text if 0 < len(text) <= FIELD_LIMIT and focused_target() == target else None
+    except Exception:
+        return None
+
+
+def strayed(original):
+    """True when the user has moved to another window, tab or conversation since dictation began."""
+    current = focused_target()
+    if not original.target or not current:
+        return False
+    if current[0] != original.target[0]:
+        return True
+    # Titles change by themselves and some apps renew their fields, so one window needs both signs.
+    if not original.title or window_metadata(current)[1] == original.title:
+        return False
+    identity = capture(current).identity
+    return bool(original.identity and identity and identity != original.identity)
 
 
 def insertion_target(original, edit, original_field):
@@ -177,10 +227,12 @@ def capture_image(snapshot, max_dimension, desktop_fallback=False):
 class ContextTask:
     """Collect optional context concurrently with microphone recording."""
 
-    def __init__(self, initial, settings):
+    def __init__(self, initial, settings, key=""):
         self.initial = initial
+        self.key = key
         self.settings = settings
         self.value = initial
+        self.summary = None
         self.done = threading.Event()
         threading.Thread(target=self.collect, daemon=True).start()
 
@@ -190,12 +242,23 @@ class ContextTask:
             result = capture(self.initial.target, settings.context, settings.edit_mode, settings.original_field)
             if result.target != self.initial.target or (self.initial.identity and result.identity != self.initial.identity):
                 return
-            if settings.vision_context:
-                from dataclasses import replace
-                result = replace(result, image=capture_image(result, settings.context_dimension, settings.desktop_fallback))
+            if settings.vision_context and (settings.cleanup_url, settings.context_model) not in TEXT_ONLY_MODELS:
+                image = capture_image(result, settings.context_dimension, settings.desktop_fallback)
+                if image:
+                    # Summarize while the user is still speaking.
+                    self.summary = Future()
+                    result = replace(result, image=image, summary=self.summary)
             self.value = result
         finally:
             self.done.set()
+        if self.summary:
+            try:
+                self.summary.set_result(summarize_context(result.image, result.nearby, self.key, settings.cleanup_url,
+                                                          settings.context_model, settings.context_prompt))
+            except ProviderError as error:
+                self.summary.set_exception(error)
+            except Exception:
+                self.summary.set_exception(ProviderError("The screenshot could not be read."))
 
     def resolve(self):
         self.done.wait(2)

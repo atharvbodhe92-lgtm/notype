@@ -340,6 +340,19 @@ enum TypewriterCore {
         return typed
     }
 
+    /// Pastes `text` onto the page in one go, never letter by letter.
+    /// Returns how many characters landed and whether some did not fit.
+    @discardableResult
+    static func paste(
+        _ text: String,
+        into glyphs: inout [TypedGlyph],
+        jitter: () -> Int8 = { Int8.random(in: -1...1) }
+    ) -> (typed: Int, overflow: Bool) {
+        let incoming = normalized(text)
+        let typed = type(incoming, into: &glyphs, jitter: jitter).count
+        return (typed, typed < incoming.count)
+    }
+
     /// Strike mode crosses out the last live letter (a carriage return is simply undone).
     /// Erase mode removes it. Returns false when there is nothing to correct.
     @discardableResult

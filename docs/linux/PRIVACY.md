@@ -25,7 +25,21 @@ unchanged text/caret/focus, writes once, and compares the result. AT-SPI has no 
 compare-and-insert transaction: an application may change between validation and
 the write, and a timed-out write may still complete. Such results are unconfirmed,
 retained, and never automatically retried. Check the destination before Copy.
-No root access, input device access, key simulation or automatic clipboard changes.
+No root access or input device access.
+
+Portal paste is another separate, default-off opt-in for applications that do not
+implement direct insertion. The desktop's own dialog grants keyboard and clipboard
+access; Notype requests no pointer or screen access. After the same field checks it
+opens a RemoteDesktop portal session, replaces the clipboard with the result, sends
+Ctrl+V once and closes the session. GNOME shows its sharing indicator meanwhile. If
+the destination check fails, only the clipboard is replaced and no key is sent.
+Previous clipboard contents are neither read nor restored. The restore token is kept
+in Secret Service under account `portal:remote-desktop`; unticking the option and
+saving deletes it. Terminals are always skipped, since pasted text could run.
+
+"Also paste when an application does not report its focused field" is off by default.
+With it, Notype only knows that the same window is still active: it cannot recognise
+a password field or a moved cursor in such applications.
 
 Exact wording with no translation or edit source bypasses cleanup. Empty audio
 and empty transcription skip subsequent calls. No automatic request retry. Cancel
@@ -71,6 +85,8 @@ does not imply successful insertion. No global clipboard reads/restoration occur
 Provider redirects are rejected to avoid credential/content relocation. Remote HTTP,
 embedded URL credentials, query strings and fragments are rejected. Loopback HTTP
 is allowed explicitly for local services. Provider errors expose status codes and
-generic categories, never bodies, URLs, keys, audio or user text. No diagnostic
-logger is installed. Secret strings use zeroizing wrappers where owned; full memory
+generic categories, never bodies, URLs, keys, audio or user text. `NOTYPE_DEBUG=1`
+enables event diagnostics on stderr: shortcut events and bindings, session paths,
+recording states and delivery outcomes, never content, titles, tokens or keys. It is
+off by default and nothing is written to disk by Notype. Secret strings use zeroizing wrappers where owned; full memory
 zeroization across GTK, HTTP libraries and OS buffers is not guaranteed.

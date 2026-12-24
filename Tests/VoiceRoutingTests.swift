@@ -33,6 +33,9 @@ enum VoiceRoutingTests {
         expectRoute("Search best biryani near me on Google", .googleSearch, "best biryani near me")
         expectRoute("Type this thing in Google: cheap flights to Goa", .googleSearch, "cheap flights to Goa")
         expectRoute("Can we push the call to Friday, send it on WhatsApp.", .app(whatsapp), "Can we push the call to Friday")
+        expectRoute("Running late, sorry! Send it to Slack.", .app(slack), "Running late, sorry!")
+        expectRoute("Lunch at one? Send this to WhatsApp.", .app(whatsapp), "Lunch at one?")
+        expectRoute("npm run dev then type it in terminal", .app(terminal), "npm run dev")
 
         // Aliases resolve to a running app.
         expectRoute("type in the browser: notype.so", .app(chrome), "notype.so")
@@ -42,6 +45,12 @@ enum VoiceRoutingTests {
         expectNoRoute("Let's discuss this in Slack tomorrow.")
         expectNoRoute("I'll see you in Paris next week.")
         expectNoRoute("Please type faster in the meeting.")
+        // A trailing command inside a sentence is not a command.
+        expectNoRoute("I'll send it to Slack.")
+        expectNoRoute("Please don't paste this in Slack.")
+        expectNoRoute("Don't type it in the terminal.")
+        expectNoRoute("Let me know before you send this to WhatsApp.")
+        expectNoRoute("If you want, I can paste it in Slack.")
         expectNoRoute("Type in Figma, change the button color") // Figma is not running
         expectNoRoute("type in terminal")                         // nothing to type
         expectNoRoute("")

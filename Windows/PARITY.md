@@ -10,7 +10,7 @@ format are carried over from the original project.
 | Menu bar, lifecycle, startup | Notification-area menu, single instance, reopen/settings, launch at login |
 | Fourteen-step onboarding | Matching setup sequence with Windows microphone settings, shortcut recording and live provider test |
 | Hold, tap, Paste Again, custom shortcuts | Native global hotkeys, optional keyboard hook for specific modifier sides and modifier-only chords, disable options, start delay, double-tap lock, hold-to-toggle, per-shortcut cleanup |
-| Audio capture and overlay | PortAudio input, microphone selection, bounded WAV uploads, waveform, compact/pill overlay, timer, active/primary/individual display, alert sounds, volume, optional playback mute |
+| Audio capture and overlay | PortAudio input, microphone selection, bounded WAV uploads, waveform, notch/pill/compact overlay with processing and outcome feedback, timer, active/primary/individual display, alert sounds, volume, optional playback mute |
 | Bluetooth microphone warmup | Explicitly enabled idle input stream on Windows; idle samples are discarded and normal capture remains the fallback |
 | Speech and realtime transcription | Configurable OpenAI-compatible batch audio, language option, realtime WebSocket PCM, finalization timeout and file fallback |
 | Cleanup and translation | Shared upstream system/command prompts, exact wording, output language, vocabulary, fallback models, rate-limit cooldown, prompt-echo and instruction-execution checks, subtitle/no-speech filtering |

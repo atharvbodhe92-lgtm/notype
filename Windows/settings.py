@@ -32,7 +32,7 @@ class Settings:
     language: str = ""
     prompt: str = ""
     microphone: str = "Default"
-    remember_keys: bool = False
+    remember_keys: bool = True
     voice_routing: bool = True
     press_enter: bool = False
     macros: str = ""
@@ -47,7 +47,7 @@ class Settings:
     alert_sounds: bool = True
     alert_volume: int = 60
     show_overlay: bool = True
-    overlay_style: str = "Compact"
+    overlay_style: str = "Notch"
     overlay_display: str = "Active display"
     show_timer: bool = True
     realtime_streaming: bool = False
@@ -66,6 +66,13 @@ class Settings:
     insertion_method: str = "Automatic"
     preserve_clipboard: bool = True
     clipboard_history: bool = False
+    smart_format: bool = True
+    learn_corrections: bool = False
+    voice_profile: bool = False
+    match_tone: bool = True
+    roman_script: bool = False
+    about: str = ""
+    ask: str = "Ctrl+Shift+Alt+Space"
     auto_update_checks: bool = True
     max_audio_mb: int = 24
     prompt_modified: str = ""
@@ -117,6 +124,7 @@ class Settings:
 
 
 def credential_store():
+    import win32timezone  # noqa: F401 - pywin32 loads it to read a saved credential; this makes PyInstaller bundle it.
     from keyring.backends.Windows import WinVaultKeyring
     return WinVaultKeyring()
 

@@ -2,7 +2,10 @@
 pub mod audio;
 pub mod config;
 pub mod credentials;
+pub mod diagnostics;
 pub mod history;
+#[cfg(feature = "desktop")]
+pub mod paste;
 pub mod pipeline;
 #[cfg(feature = "desktop")]
 pub mod portal;

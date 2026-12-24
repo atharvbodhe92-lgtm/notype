@@ -66,9 +66,12 @@ enum VoiceRouting {
     private static let wrapped = regex(
         "^" + filler + verb + #"\s+(.+?)\s+"# + preposition + #"\s+(?:the\s+)?"# + target + #"[\s.!?]*$"#
     )
-    // "hello world, type it in terminal"
+    // "hello world, type it in terminal". The command must start its own
+    // clause, after punctuation or "then"; otherwise "I'll send it to Slack"
+    // or "Please don't paste this in Slack" would send "I'll" or
+    // "Please don't" to Slack.
     private static let trailing = regex(
-        #"^(.+?)[\s,.;:]+(?:and\s+)?(?:then\s+)?"# + verb + pronoun + #"\s+"# + preposition + #"\s+(?:the\s+)?"# + target + #"[\s.!?]*$"#
+        #"^(.+?)(?:\s*[,.;:]+\s*|(?<=[!?])\s+|\s+(?=(?:and\s+)?then\s))(?:and\s+)?(?:then\s+)?"# + verb + pronoun + #"\s+"# + preposition + #"\s+(?:the\s+)?"# + target + #"[\s.!?]*$"#
     )
 
     static func candidates(in transcript: String) -> [Candidate] {

@@ -79,6 +79,9 @@ class Run:
         return base64.b64decode(self.audio) if self.audio else None
 
 
+CONTEXT_FIELDS = ("selected", "nearby", "image", "vocabulary", "prompt", "context_prompt")
+
+
 class RunLog:
     def __init__(self, path=None):
         self.path = Path(path) if path is not None else DIRECTORY / "run-history.sqlite3"
@@ -154,6 +157,35 @@ class RunLog:
                     payload = protect(json.dumps(asdict(item), ensure_ascii=False).encode("utf-8"))
                     connection.execute("UPDATE runs SET payload = ? WHERE id = ?", (payload, item.id))
 
+    def saved(self):
+        """How many runs are stored on this PC, including while saving is off."""
+        if not self.path.exists():
+            return 0
+        with self.connect() as connection:
+            return connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+
+    def forget_saved(self):
+        """Delete every stored run. This session's runs stay in memory."""
+        if self.path.exists():
+            with self.connect() as connection:
+                connection.execute("DELETE FROM runs")
+
+    def strip(self, audio=False, context=False):
+        """Remove retained audio or context from every run, in memory and on disk."""
+        blank = dict.fromkeys(("audio",) * audio + CONTEXT_FIELDS * context, "")
+        self.items = [replace(item, **blank) for item in self.items]
+        if not self.path.exists():
+            return
+        with self.connect() as connection:
+            for identifier, payload in connection.execute("SELECT id, payload FROM runs").fetchall():
+                try:
+                    content = {**json.loads(protect(payload, decrypt=True)), **blank}
+                except (TypeError, OSError, ValueError):  # Unreadable, so it can be neither shown nor cleaned.
+                    connection.execute("DELETE FROM runs WHERE id = ?", (identifier,))
+                    continue
+                payload = protect(json.dumps(content, ensure_ascii=False).encode("utf-8"))
+                connection.execute("UPDATE runs SET payload = ? WHERE id = ?", (payload, identifier))
+
     def delete(self, identifier):
         self.items = [item for item in self.items if item.id != identifier]
         if self.path.exists():
@@ -162,6 +194,4 @@ class RunLog:
 
     def clear(self):
         self.items.clear()
-        if self.path.exists():
-            with self.connect() as connection:
-                connection.execute("DELETE FROM runs")
+        self.forget_saved()

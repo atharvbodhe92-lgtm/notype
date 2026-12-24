@@ -6,6 +6,8 @@ use std::{
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
 };
+pub const DEFAULT_HOLD: &str = "CTRL+ALT+space";
+pub const DEFAULT_TOGGLE: &str = "CTRL+ALT+SHIFT+space";
 const MAX_CONFIG_BYTES: usize = 524_288;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -30,6 +32,10 @@ pub struct Config {
     pub run_in_background: bool,
     pub recording_popup: bool,
     pub automatic_insertion: bool,
+    /// Paste through the desktop portal where direct insertion is impossible.
+    pub portal_paste: bool,
+    /// Also paste when the application does not report its focused field.
+    pub paste_unverified: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -47,12 +53,14 @@ impl Default for Config {
             vocabulary: vec![],
             timeout_seconds: 20,
             save_history: false,
-            hold_shortcut: "CTRL+ALT+space".into(),
-            toggle_shortcut: "CTRL+ALT+SHIFT+space".into(),
+            hold_shortcut: DEFAULT_HOLD.into(),
+            toggle_shortcut: DEFAULT_TOGGLE.into(),
             setup_complete: false,
             run_in_background: true,
             recording_popup: true,
             automatic_insertion: false,
+            portal_paste: false,
+            paste_unverified: false,
         }
     }
 }

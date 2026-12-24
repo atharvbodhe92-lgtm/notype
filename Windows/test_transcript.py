@@ -24,6 +24,19 @@ class TranscriptTests(unittest.TestCase):
         self.assertTrue(echoes_prompt(long, "other synthetic dictation", [long]))
         self.assertFalse(echoes_prompt(long, long, [long]))
 
+    def test_instruction_guard_allows_cleanup_that_drops_leading_filler(self):
+        for raw, cleaned in (
+            ("Um, sure, I can make it to the synthetic standup.", "Sure, I can make it to the synthetic standup."),
+            ("Yeah, sure, I'll send the email after lunch.", "Sure, I'll send the email after lunch."),
+            ("Okay so here's the draft for the synthetic launch.", "Here's the draft for the synthetic launch."),
+            ("I, I can write the synthetic notes tonight.", "I can write the synthetic notes tonight."),
+        ):
+            self.assertFalse(executed_instruction(raw, cleaned), raw)
+        self.assertTrue(executed_instruction("Okay, write an email asking Alex for the synthetic report.",
+                                             "Sure, here's a draft: Hello Alex, please send the report."))
+        self.assertTrue(executed_instruction("Write me a short note, I'm sure it's fine.",
+                                             "Sure! Here is a short note about everything being fine."))
+
     def test_empty_and_verbatim_semantics(self):
         self.assertEqual(sanitize_cleanup('"EMPTY"'), "")
         self.assertEqual(sanitize_cleanup('"EMPTY"', exact_translation=True), "EMPTY")

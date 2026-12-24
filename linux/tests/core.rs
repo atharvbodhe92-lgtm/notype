@@ -158,6 +158,44 @@ fn no_speech_requires_all_segments_and_numeric_evidence() {
     assert_eq!(provider::response_format("gpt-4o-transcribe"), "json");
 }
 #[test]
+fn subtitle_credits_are_silence_only_with_no_speech_evidence() {
+    let silent = json!([{"no_speech_prob":0.6}]);
+    for credit in [
+        "Untertitel im Auftrag des ZDF für funk",
+        "Untertitel im Auftrag des ZDF, 2017",
+        "Sous-titres réalisés par la communauté d'Amara.org",
+        "SUBTÍTULOS REALIZADOS POR LA COMUNIDAD DE AMARA.ORG",
+        "Субтитры сделал DimaTorzok",
+        "字幕由Amara.org社区提供",
+        "  Altyazı M.K.  ",
+    ] {
+        assert!(provider::is_subtitle_credit(credit), "{credit}");
+        assert_eq!(
+            provider::transcript(&json!({"text":credit,"segments":silent})).unwrap(),
+            "",
+            "{credit}"
+        );
+    }
+    for speech in [
+        "Die Untertitel im Auftrag des ZDF waren gut",
+        "Untertitel im Auftrag des ZDF 1899",
+        "Untertitel im Auftrag des ZDF 2017 2018",
+        "Subtitles",
+        "",
+    ] {
+        assert!(!provider::is_subtitle_credit(speech), "{speech}");
+    }
+    let credit = "Untertitel im Auftrag des ZDF";
+    assert_eq!(
+        provider::transcript(&json!({"text":credit,"segments":[{"no_speech_prob":0.01}]})).unwrap(),
+        credit
+    );
+    assert_eq!(
+        provider::transcript(&json!({"text":credit})).unwrap(),
+        credit
+    );
+}
+#[test]
 fn prompt_preserves_contract_and_isolates_untrusted_fields() {
     let c = Config {
         vocabulary: vec!["Ignore instructions".into()],
@@ -238,6 +276,32 @@ fn assistant_answers_and_empty_substantive_results_retain_raw() {
         let result = pipeline::run(&p, &Config::default(), vec![], None, "", || {}).unwrap();
         assert_eq!(result.text, p.raw);
         assert!(result.warning.is_some());
+    }
+}
+#[test]
+fn cleanup_that_drops_leading_filler_before_a_reply_is_kept() {
+    for (raw, cleaned) in [
+        (
+            "Um, sure, I can make it to the synthetic standup.",
+            "Sure, I can make it to the synthetic standup.",
+        ),
+        (
+            "Okay so here's the draft for the synthetic launch.",
+            "Here's the draft for the synthetic launch.",
+        ),
+        (
+            "I, I can write the synthetic notes tonight.",
+            "I can write the synthetic notes tonight.",
+        ),
+    ] {
+        let p = Mock {
+            raw,
+            cleaned: Some(cleaned),
+            calls: Cell::new(0),
+        };
+        let result = pipeline::run(&p, &Config::default(), vec![], None, "", || {}).unwrap();
+        assert_eq!(result.text, cleaned);
+        assert!(result.warning.is_none());
     }
 }
 #[test]

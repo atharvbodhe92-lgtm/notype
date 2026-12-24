@@ -1,7 +1,7 @@
 #![cfg(feature = "desktop")]
 use notype_linux::{
     portal::{self, Bindings, Failure, Notice, Timeouts},
-    shortcuts::Event,
+    shortcuts::{Autorepeat, Event},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -280,6 +280,10 @@ impl Harness {
             portal::run(
                 "CTRL+ALT+space",
                 "CTRL+ALT+SHIFT+space",
+                Autorepeat::On {
+                    delay: 200,
+                    interval: 30,
+                },
                 cancelled,
                 move |n| {
                     let _ = send.send(n);
@@ -545,5 +549,30 @@ fn malformed_release_event_fails_closed_instead_of_leaving_capture_active() {
         );
         task.await.unwrap();
         assert_eq!(h.closes.load(Ordering::SeqCst), 3);
+    });
+}
+
+#[test]
+#[ignore = "Requires private D-Bus: python3 tests/run_portal.py"]
+fn gnome_lost_releases_are_recovered_in_order() {
+    execute(async {
+        let h = Harness::new(Mode::Normal).await;
+        let (cancel, mut rx, task) = h.start();
+        assert!(matches!(next(&mut rx).await, Notice::Ready(_)));
+        // Modifier released first: no Deactivated ever arrives.
+        h.signal("Activated", None, "hold").await;
+        assert_eq!(next(&mut rx).await, Notice::Event(Event::HoldDown));
+        assert_eq!(next(&mut rx).await, Notice::Event(Event::HoldUp));
+        // A burst queued behind a busy loop keeps its order.
+        for _ in 0..20 {
+            h.signal("Activated", None, "toggle").await;
+            h.signal("Deactivated", None, "toggle").await;
+        }
+        for _ in 0..20 {
+            assert_eq!(next(&mut rx).await, Notice::Event(Event::ToggleDown));
+            assert_eq!(next(&mut rx).await, Notice::Event(Event::ToggleUp));
+        }
+        cancel.send(()).unwrap();
+        task.await.unwrap();
     });
 }

@@ -2,15 +2,16 @@ use gtk::{glib, prelude::*, Orientation};
 use notype_linux::{
     capture::Capture,
     config::{app_path, vocabulary, Config},
-    credentials,
+    credentials, diag,
     history::History,
-    insertion::{Delivery, Integration, Ticket},
+    insertion::{Delivery, Integration, PasteAccess, Report, Ticket, TokenUpdate},
+    paste,
     pipeline::{self, Outcome},
     portal,
     provider::HttpProvider,
     recording::{Lifecycle, Phase, Watchdog},
     security,
-    shortcuts::{Action, Session},
+    shortcuts::{Action, Autorepeat, Session},
     tray, Error, Result,
 };
 use std::{
@@ -49,12 +50,48 @@ enum Message {
     Devices(Result<Vec<String>>),
     Processing(u64),
     Inserting(u64),
-    Done(u64, Result<Outcome>, Option<Delivery>),
+    Done(u64, Result<Outcome>, Option<Report>),
     Saved(Result<Box<Config>>),
     KeysDeleted(Result<()>),
     Shortcut(u64, portal::Notice),
     Tray(tray::Action),
     TrayAvailable(bool),
+    PasteAuthorized(std::result::Result<(), String>),
+}
+/// GNOME's keyboard repeat settings, which decide how held shortcuts are reported.
+/// Other desktops deliver releases themselves, so nothing is assumed there.
+fn autorepeat() -> Autorepeat {
+    let gnome = std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|d| d.split(':').any(|d| d.eq_ignore_ascii_case("GNOME")));
+    let schema = gtk::gio::SettingsSchemaSource::default()
+        .and_then(|s| s.lookup("org.gnome.desktop.peripherals.keyboard", true));
+    let Some(schema) = schema.filter(|s| {
+        gnome
+            && ["repeat", "delay", "repeat-interval"]
+                .iter()
+                .all(|k| s.has_key(k))
+    }) else {
+        return Autorepeat::Unknown;
+    };
+    let settings = gtk::gio::Settings::new_full(&schema, None::<&gtk::gio::SettingsBackend>, None);
+    if !settings.boolean("repeat") {
+        return Autorepeat::Off;
+    }
+    Autorepeat::On {
+        delay: settings.uint("delay").into(),
+        interval: settings.uint("repeat-interval").into(),
+    }
+}
+/// The stored paste permission, if the user enabled and authorized it.
+fn paste_access(config: &Config) -> Option<PasteAccess> {
+    if !config.portal_paste {
+        return None;
+    }
+    let token = security::load(paste::TOKEN_ACCOUNT).ok()?;
+    (!token.is_empty()).then(|| PasteAccess {
+        token: token.into(),
+        unverified: config.paste_unverified,
+    })
 }
 fn label(text: &str) -> gtk::Label {
     let l = gtk::Label::new(Some(text));
@@ -233,7 +270,7 @@ pub fn build(app: &gtk::Application) {
     output.set_editable(false);
     let raw_output = editor(&home, "Raw transcription · recovery", "", 80);
     raw_output.set_editable(false);
-    home.append(&label("Enable automatic insertion in Settings, then start with your global shortcut while a text field is focused. Supported accessible fields receive text only if focus, text and cursor stay unchanged. Otherwise use Copy and paste manually. Copy replaces the desktop clipboard; clipboard managers may retain it."));
+    home.append(&label("Enable automatic insertion in Settings, then start with your global shortcut while a text field is focused. Supported accessible fields receive text only if focus, text and cursor stay unchanged. Otherwise the result is pasted through the desktop portal if you authorized that in Settings, or kept here for Copy. Copy replaces the desktop clipboard; clipboard managers may retain it."));
     let selected = editor(
         &home,
         "Edit Mode source (optional): paste text here, then dictate an editing instruction",
@@ -317,6 +354,20 @@ pub fn build(app: &gtk::Application) {
     automatic_insertion.set_active(config.automatic_insertion);
     settings.append(&automatic_insertion);
     settings.append(&label("Opt-in accessibility access: reads up to 32 KB of the focused field locally at recording start and completion to avoid overwriting changed text. Skips passwords, selections and Notype itself. No field contents are stored or sent to providers. Browser fields and sandboxed apps may not support insertion; results remain available for Copy. Edit Mode always requires manual replacement."));
+    let portal_paste = gtk::CheckButton::with_label(
+        "Paste through the desktop portal where direct insertion is not supported (Chrome, Electron apps)",
+    );
+    portal_paste.set_active(config.portal_paste);
+    settings.append(&portal_paste);
+    let authorize = gtk::Button::with_label("Authorize portal paste…");
+    settings.append(&authorize);
+    settings.append(&label("Your desktop asks once for keyboard and clipboard access; turn on both and keep Remember This Selection ticked. Notype then sends only Ctrl+V, after the same checks as above, and replaces the clipboard with the result. The permission is stored in the desktop keyring. Untick and Save to delete it. Chrome reports its fields only when started with --force-renderer-accessibility."));
+    let paste_unverified = gtk::CheckButton::with_label(
+        "Also paste when an application does not report its focused field",
+    );
+    paste_unverified.set_active(config.paste_unverified);
+    settings.append(&paste_unverified);
+    settings.append(&label("Less safe: Notype then only knows that the same window is still active. It cannot recognise password fields or see that the cursor moved."));
     let background = gtk::CheckButton::with_label("Keep running when the window is closed");
     background.set_active(config.run_in_background);
     settings.append(&background);
@@ -371,7 +422,7 @@ pub fn build(app: &gtk::Application) {
         "Toggle preferred shortcut",
         &config.toggle_shortcut,
     );
-    integration.append(&label("Save preferences before enabling shortcuts. The desktop may keep previously approved bindings instead of these suggestions; the actual assigned combinations appear below. Change existing bindings in your desktop's shortcut settings. Some desktops do not support GlobalShortcuts; use Record there. Registration is never requested on startup."));
+    integration.append(&label("To change a shortcut, edit it here (for example F9 or CTRL+ALT+space), then disable and enable global shortcuts. Your desktop asks you to approve the new keys; the actual assigned combinations appear below. Some desktops do not support GlobalShortcuts; use Record there. Registration is never requested on startup."));
     let shortcut_button = gtk::Button::with_label("Enable global shortcuts…");
     integration.append(&shortcut_button);
     let shortcut_status = label("Global shortcuts are disabled.");
@@ -452,6 +503,7 @@ pub fn build(app: &gtk::Application) {
                             Some(selection)
                         };
                         s.context = supplied_context;
+                        diag!("recording", "start: Idle -> Recording");
                         s.ticket = if s.selected.is_none() {
                             s.insertion.as_ref().and_then(Integration::prepare)
                         } else {
@@ -478,6 +530,10 @@ pub fn build(app: &gtk::Application) {
             } else if s.lifecycle.phase == Phase::Recording {
                 let generation = s.lifecycle.stop().unwrap();
                 s.in_flight = true;
+                diag!(
+                    "recording",
+                    "stop: Recording -> Transcribing generation={generation}"
+                );
                 let cancelled = Arc::new(AtomicBool::new(false));
                 s.cancelled = Some(cancelled.clone());
                 let recorder = s.recorder.take().unwrap();
@@ -537,13 +593,34 @@ pub fn build(app: &gtk::Application) {
                             let _ = tx.send(Message::Inserting(generation));
                             Some(match ticket {
                                 Some(ticket) => {
-                                    ticket.deliver(outcome.text.clone(), cancelled.clone())
+                                    let (report, update) = ticket.deliver(
+                                        outcome.text.clone(),
+                                        cancelled.clone(),
+                                        paste_access(&config),
+                                    );
+                                    // A token that cannot be stored only means
+                                    // that consent is requested again.
+                                    let _ = match update {
+                                        TokenUpdate::Keep => Ok(()),
+                                        TokenUpdate::Replace(token) => {
+                                            security::save(paste::TOKEN_ACCOUNT, &token)
+                                        }
+                                        TokenUpdate::Forget => {
+                                            security::delete(paste::TOKEN_ACCOUNT)
+                                        }
+                                    };
+                                    report
                                 }
-                                None => Delivery::Unavailable,
+                                None => Delivery::Disconnected.into(),
                             })
                         }
                         _ => None,
                     };
+                    diag!(
+                        "recording",
+                        "pipeline finished generation={generation} ok={} delivery={delivery:?}",
+                        result.is_ok()
+                    );
                     let _ = tx.send(Message::Done(generation, result, delivery));
                 });
             }
@@ -582,8 +659,31 @@ pub fn build(app: &gtk::Application) {
         });
         app.add_action(&action);
     }
+    authorize.connect_clicked({
+        let tx = tx.clone();
+        let status = status.clone();
+        let state = state.clone();
+        move |button| {
+            if state.borrow().in_flight || state.borrow().lifecycle.phase != Phase::Idle {
+                status.set_text("Finish dictation before authorizing paste access.");
+                return;
+            }
+            button.set_sensitive(false);
+            status.set_text("Waiting for the desktop's permission dialog…");
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let result = paste::authorize()
+                    .map_err(|e| e.message().to_owned())
+                    .and_then(|token| {
+                        security::save(paste::TOKEN_ACCOUNT, &token).map_err(|e| e.to_string())
+                    });
+                let _ = tx.send(Message::PasteAuthorized(result));
+            });
+        }
+    });
     copy.connect_clicked({ let output = output.clone(); let status = status.clone(); move |_| { let text = contents(&output); if !text.is_empty() { if let Some(display) = gtk::gdk::Display::default() { display.clipboard().set_text(&text); status.set_text("Clipboard offered. Focus your destination and paste; insertion is not confirmed. Keep Notype open until pasted."); } } }});
     let mic_for_save = mic.clone();
+    let (hold_entry, toggle_entry) = (hold.clone(), toggle.clone());
     save.connect_clicked({
         let state = state.clone();
         let tx = tx.clone();
@@ -615,6 +715,8 @@ pub fn build(app: &gtk::Application) {
             config.run_in_background = background.is_active();
             config.recording_popup = popup.is_active();
             config.automatic_insertion = automatic_insertion.is_active();
+            config.portal_paste = portal_paste.is_active();
+            config.paste_unverified = paste_unverified.is_active();
             config.hold_shortcut = hold.text().trim().into();
             config.toggle_shortcut = toggle.text().trim().into();
             config.microphone = mic_for_save
@@ -631,6 +733,7 @@ pub fn build(app: &gtk::Application) {
             transcription_key.set_text("");
             cleanup_key.set_text("");
             let path = state.borrow().config_path.clone();
+            let had_paste = state.borrow().config.portal_paste;
             let tx = tx.clone();
             save.set_sensitive(false);
             state.borrow_mut().saving = true;
@@ -638,6 +741,9 @@ pub fn build(app: &gtk::Application) {
             std::thread::spawn(move || {
                 let result = (|| {
                     credentials::save(&security::DesktopStore, &config, &a, &b)?;
+                    if had_paste && !config.portal_paste {
+                        security::delete(paste::TOKEN_ACCOUNT)?;
+                    }
                     config.save(&path)?;
                     Ok(Box::new(config))
                 })();
@@ -779,6 +885,26 @@ pub fn build(app: &gtk::Application) {
         let status = status.clone();
         let app = app.clone();
         move |button| {
+            // Use what the fields show. Saving lives on another page and is easily missed.
+            if portal_stop.borrow().is_none() {
+                let mut s = state.borrow_mut();
+                let mut config = s.config.clone();
+                config.hold_shortcut = hold_entry.text().trim().into();
+                config.toggle_shortcut = toggle_entry.text().trim().into();
+                if config.hold_shortcut != s.config.hold_shortcut
+                    || config.toggle_shortcut != s.config.toggle_shortcut
+                {
+                    if s.saving {
+                        shortcut_status.set_text("Wait for settings to finish saving.");
+                        return;
+                    }
+                    if let Err(e) = config.save(&s.config_path) {
+                        shortcut_status.set_text(&e.to_string());
+                        return;
+                    }
+                    s.config = config;
+                }
+            }
             state.borrow_mut().portal_generation += 1;
             let portal_generation = state.borrow().portal_generation;
             if let Some(stop) = portal_stop.borrow_mut().take() {
@@ -803,6 +929,7 @@ pub fn build(app: &gtk::Application) {
             *portal_stop.borrow_mut() = Some(portal::start(
                 config.hold_shortcut,
                 config.toggle_shortcut,
+                autorepeat(),
                 move |notice| {
                     let _ = tx.send(Message::Shortcut(portal_generation, notice));
                 },
@@ -862,6 +989,13 @@ pub fn build(app: &gtk::Application) {
                             Err(e) => status.set_text(&e.to_string()),
                         }
                     }
+                    Message::PasteAuthorized(result) => {
+                        authorize.set_sensitive(true);
+                        status.set_text(&match result {
+                            Ok(()) => "Paste access authorized. Make sure the portal paste option is ticked, then Save.".to_owned(),
+                            Err(message) => message,
+                        });
+                    }
                     Message::Processing(id) => {
                         let mut s = state.borrow_mut();
                         if s.lifecycle.accepts(id) && s.lifecycle.phase == Phase::Transcribing {
@@ -880,14 +1014,18 @@ pub fn build(app: &gtk::Application) {
                         s.cancelled = None;
                         record.set_sensitive(true);
                         if !s.lifecycle.finish(id) {
-                            if matches!(delivery, Some(Delivery::Inserted | Delivery::Unconfirmed)) {
+                            if delivery.is_some_and(|r| r.delivery.may_have_written()) {
                                 if let Ok(result) = &result {
                                     output.buffer().set_text(&result.text);
                                     raw_output.buffer().set_text(&result.raw);
                                     copy.set_sensitive(!result.text.is_empty());
                                 }
                             }
-                            status.set_text(if delivery == Some(Delivery::Inserted) { "Insertion finished before cancellation. Check the destination before repeating dictation." } else if delivery == Some(Delivery::Unconfirmed) { Delivery::Unconfirmed.message() } else { "Cancelled. Ready to record again. Existing results are retained." });
+                            status.set_text(&match delivery {
+                                Some(r) if matches!(r.delivery, Delivery::Inserted | Delivery::Pasted) => "Insertion finished before cancellation. Check the destination before repeating dictation.".to_owned(),
+                                Some(r) if r.delivery.may_have_written() => r.message(),
+                                _ => "Cancelled. Ready to record again. Existing results are retained.".to_owned(),
+                            });
                             record.set_label("Record");
                             continue;
                         }
@@ -899,7 +1037,8 @@ pub fn build(app: &gtk::Application) {
                                 output.buffer().set_text(&result.text);
                                 raw_output.buffer().set_text(&result.raw);
                                 copy.set_sensitive(!result.text.is_empty());
-                                status.set_text(result.warning.as_deref().or(delivery.map(Delivery::message)).unwrap_or(
+                                let delivered = delivery.map(Report::message);
+                                status.set_text(result.warning.as_deref().or(delivered.as_deref()).unwrap_or(
                                     if result.text.is_empty() {
                                         "No speech detected."
                                     } else {
@@ -921,7 +1060,12 @@ pub fn build(app: &gtk::Application) {
                                         );
                                     }
                                 }
-                                if s.config.recording_popup { banner(&app, "Notype finished", if delivery == Some(Delivery::Inserted) { "Text inserted. A copy is retained in Notype." } else { "Open Notype to review the result and delivery status." }, false); }
+                                if s.config.recording_popup { banner(&app, "Notype finished", match delivery {
+                                    Some(r) if matches!(r.delivery, Delivery::Inserted | Delivery::Pasted) => "Text inserted. A copy is retained in Notype.",
+                                    Some(r) if r.delivery == Delivery::PasteSent => "Paste sent. Check the destination.",
+                                    Some(r) if r.copied => "Not inserted. The result is on the clipboard: press Ctrl+V.",
+                                    _ => "Open Notype to review the result and delivery status.",
+                                }, false); }
                             }
                             Err(e) => { status.set_text(&e.to_string()); if s.config.recording_popup { banner(&app, "Notype · Dictation failed", "Open Notype for the error and recovery controls.", false); } },
                         }
@@ -1003,6 +1147,7 @@ pub fn build(app: &gtk::Application) {
                                 || s.saving;
                         let action = s.shortcuts.event(event, busy);
                         let phase = s.lifecycle.phase;
+                        diag!("recording", "shortcut {event:?} in {phase:?} busy={busy} -> {action:?}");
                         drop(s);
                         if matches!(
                             (action, phase),
@@ -1016,7 +1161,7 @@ pub fn build(app: &gtk::Application) {
             }
             {
                 let mut s = state.borrow_mut();
-                let availability = match &s.insertion { None => "Automatic insertion is off.", Some(i) if i.ready() => "Accessibility insertion is connected. Focus a supported field before using your shortcut.", Some(_) => "Accessibility insertion is unavailable or connecting. If it stays unavailable, disable and re-enable it in Settings. Copy remains available." };
+                let availability = match &s.insertion { None => "Automatic insertion is off.", Some(i) if i.ready() && !i.desktop_enabled() => "Accessibility insertion is connected, but desktop accessibility is switched off. GTK 4 applications work; Firefox and some others stay hidden until you enable it. See docs/linux/INSTALLATION.md.", Some(i) if i.ready() => "Accessibility insertion is connected. Focus a supported field before using your shortcut.", Some(_) => "Accessibility insertion is unavailable or connecting. If it stays unavailable, disable and re-enable it in Settings. Copy remains available." };
                 if insertion_status.text() != availability {
                     insertion_status.set_text(availability);
                 }
@@ -1200,6 +1345,16 @@ mod tests {
             b"synthetic invalid history"
         );
         assert!(!root.path().join("config/notype/settings.json").exists());
+        let portal_paste = widgets
+            .iter()
+            .filter_map(|w| w.clone().downcast::<gtk::CheckButton>().ok())
+            .find(|w| {
+                w.label()
+                    .is_some_and(|l| l.starts_with("Paste through the desktop portal"))
+            })
+            .unwrap();
+        assert!(!portal_paste.is_active(), "Portal paste is opt-in");
+        portal_paste.set_active(true);
         button("Save settings and credentials").emit_clicked();
         // Cancelling while a settings worker is outstanding must not leave the
         // Record control disabled after the worker finishes.
@@ -1211,6 +1366,7 @@ mod tests {
         assert!(button("Record").is_sensitive());
         assert!(settings.run_in_background && settings.recording_popup);
         assert!(!settings.automatic_insertion);
+        assert!(settings.portal_paste && !settings.paste_unverified);
         banner(&app, "Synthetic recording", "Synthetic status", true);
         pump();
         let actions = notifications.recv_timeout(Duration::from_secs(2)).unwrap();
