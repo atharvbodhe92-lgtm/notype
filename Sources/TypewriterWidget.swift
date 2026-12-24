@@ -204,7 +204,7 @@ struct MiniTypewriterView: View {
             TypewriterSoundPlayer.shared.play(.backspace)
             tick += 1
         case .paste:
-            if let text = NSPasteboard.general.string(forType: .string) { queue(text) }
+            if let text = NSPasteboard.general.string(forType: .string) { pasteNow(text) }
         case .copy:
             if let note = store.letter(letterID) {
                 NSPasteboard.general.clearContents()
@@ -226,6 +226,16 @@ struct MiniTypewriterView: View {
         case " ": TypewriterSoundPlayer.shared.play(.space)
         default: TypewriterSoundPlayer.shared.play(.key)
         }
+    }
+
+    /// Pasted text lands at once with a single soft key, never letter by letter.
+    private func pasteNow(_ text: String) {
+        guard !text.isEmpty else { return }
+        var typed = 0
+        store.updateLetter(letterID) { typed = TypewriterCore.paste(text, into: &$0.glyphs).typed }
+        guard typed > 0 else { return }
+        tick += 1
+        TypewriterSoundPlayer.shared.play(.key)
     }
 
     /// Types text out letter by letter, a soft key every third letter.

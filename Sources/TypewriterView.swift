@@ -620,7 +620,7 @@ struct LetterView: View {
                 markStrike()
             }
         case .paste:
-            if let text = NSPasteboard.general.string(forType: .string) { enqueue(text) }
+            if let text = NSPasteboard.general.string(forType: .string) { pasteNow(text) }
         case .copy:
             copy(store.selected?.plainText ?? "")
         case .escape:
@@ -628,7 +628,23 @@ struct LetterView: View {
         }
     }
 
-    /// Single key presses land at once; pasted text is typed out letter by letter.
+    /// Pasted text lands at once with a single soft key, never letter by letter.
+    private func pasteNow(_ text: String) {
+        flushQueue()
+        guard store.selected != nil, !text.isEmpty else { return }
+        var result = (typed: 0, overflow: false)
+        store.updateSelected { result = TypewriterCore.paste(text, into: &$0.glyphs) }
+        if result.typed > 0 {
+            markStrike()
+            play(.key)
+        }
+        if result.overflow {
+            showFlash("This letter is full. Start a new one from Letters.")
+            NSSound.beep()
+        }
+    }
+
+    /// Single key presses land at once; longer text is typed out letter by letter.
     private func enqueue(_ text: String, immediate: Bool = false) {
         if immediate && feed.isEmpty && !feeding, let character = text.first {
             strike(character, quiet: false)
