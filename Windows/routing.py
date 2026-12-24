@@ -23,6 +23,11 @@ TRAILING = re.compile(r"^(.+?)(?:\s*[,.;:]+\s*|(?<=[!?])\s+|\s+(?=(?:and\s+)?the
 
 TERMINALS = ("windowsterminal", "cmd", "powershell", "pwsh", "conhost", "wt", "wezterm-gui", "alacritty", "warp")
 BROWSERS = ("chrome", "msedge", "firefox", "brave", "opera")
+CHATS = ("discord", "slack", "whatsapp", "whatsapp.root", "telegram", "signal", "messenger", "ms-teams", "teams")
+MAILS = ("outlook", "olk", "thunderbird", "hxoutlook")
+EDITORS = ("code", "cursor", "windsurf", "devenv", "sublime_text", "pycharm64", "idea64", "webstorm64", "rider64", "zed")
+CHAT_TITLES = re.compile(r"\b(whatsapp|discord|slack|telegram|messenger|microsoft teams)\b", re.I)
+MAIL_TITLES = re.compile(r"\b(gmail|outlook|proton mail|yahoo mail)\b", re.I)
 ALIASES = {
     "terminal": TERMINALS, "command line": TERMINALS, "shell": TERMINALS,
     "command prompt": ("cmd", "conhost"), "powershell": ("powershell", "pwsh"),
@@ -33,6 +38,14 @@ ALIASES = {
     "teams": ("ms-teams", "teams"), "microsoft teams": ("ms-teams", "teams"),
     "powerpoint": ("powerpnt",), "visual studio": ("devenv",),
 }
+
+
+def place(process, title):
+    """The kind of writing an app is for: chat, email, code, or nothing in particular."""
+    process = process.lower()
+    if process in BROWSERS:
+        return "chat" if CHAT_TITLES.search(title) else "email" if MAIL_TITLES.search(title) else ""
+    return "chat" if process in CHATS else "email" if process in MAILS else "code" if process in EDITORS else ""
 
 
 @dataclass(frozen=True)

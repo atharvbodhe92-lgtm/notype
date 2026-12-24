@@ -115,7 +115,8 @@ class RecordingOverlay:
     WEIGHTS = (.35, .55, .75, .9, 1.0, .9, .75, .55, .35)
     CREAM = "#ffffeb"
     MARGIN = 14
-    HOLD = {"done": .55, "error": 1.6}
+    HOLD = {"done": .55, "error": 1.6, "notice": 3.2}
+    NOTICE = 60  # Height with two lines of text
 
     def __init__(self, _root):
         self.visible = False
@@ -136,9 +137,11 @@ class RecordingOverlay:
                                                  0, 0, self.width, self.height, None, None, self.instance, None)
         self.sampling = 3 if theme.scale < 1.5 else 2
         try:
-            self.font = ImageFont.truetype(str(resource_path("Fonts/Figtree.ttf")), round(12 * theme.scale * self.sampling))
+            self.font, self.large = (ImageFont.truetype(str(resource_path("Fonts/Figtree.ttf")), round(size * theme.scale * self.sampling))
+                                     for size in (12, 17))
         except OSError:
-            self.font = ImageFont.load_default()
+            self.font = self.large = ImageFont.load_default()
+        self.notices = []
 
     @staticmethod
     def window_proc(handle, message, wparam, lparam):
@@ -148,7 +151,16 @@ class RecordingOverlay:
             return 3
         return user32.DefWindowProcW(handle, message, wparam, lparam)
 
-    def show(self, target, settings):
+    def notice(self, title, text, target, settings):
+        """Show two lines in the user's chosen style, once any dictation on screen has finished."""
+        if settings.show_overlay and self.handle:
+            self.notices.append((title, text if len(text) <= 32 else text[:31] + "…", target, settings))
+
+    def open_notice(self):
+        self.title, self.text, target, settings = self.notices.pop(0)
+        self.show(target, settings, "notice")
+
+    def show(self, target, settings, phase="recording"):
         if not settings.show_overlay or not self.handle:
             return
         window = target[0] if target and settings.overlay_display != "Primary display" else None
@@ -161,19 +173,23 @@ class RecordingOverlay:
         self.tall = 44 if settings.overlay_style == "Pill" else 32
         self.widths = {"recording": (232 if self.timer else 168) if self.tall == 44 else (184 if self.timer else 104),
                        "processing": 132 if self.tall == 44 else 104, "done": 64, "error": 150}
-        self.width = round((max(self.widths.values()) + 2 * self.MARGIN) * theme.scale)
-        self.height = round((self.tall + (1 if self.notch else 2) * self.MARGIN) * theme.scale)
+        if phase == "notice":
+            self.tall = self.NOTICE
+            self.widths["notice"] = 44 + max(self.font.getlength(self.title), self.large.getlength(self.text)) / theme.scale / self.sampling
+        if not self.visible:
+            self.present, self.high = Spring(0, .3, .72), Spring(0, .3, .8)
+            self.high.value = self.NOTICE if phase == "notice" else self.tall
+            self.wide = Spring(self.widths[phase] * .7, .3, .8)
+        self.width = round((max(*self.widths.values(), self.wide.value if self.visible else 0) + 2 * self.MARGIN) * theme.scale)
+        self.height = round((max(self.tall, self.high.value) + (1 if self.notch else 2) * self.MARGIN) * theme.scale)
         self.x = (info.work.left + info.work.right - self.width) // 2
         self.y = info.work.top if self.notch else info.work.bottom - self.height - round(4 * theme.scale)
-        if not self.visible:
-            self.present = Spring(0, .3, .72)
-            self.wide = Spring(self.widths["recording"] * .7, .3, .8)
         self.bars = [Spring(0, .18 + abs(index - 4) * .015, .88) for index in range(9)]
         self.elapsed = 0
         self.message = ""
         self.last = time.monotonic()
         self.visible, self.shown = True, False
-        self.enter("recording")
+        self.enter(phase)
 
     def enter(self, phase):
         self.phase, self.since = phase, time.monotonic()
@@ -195,6 +211,8 @@ class RecordingOverlay:
 
     def tick(self, capture=None):
         """Advance and paint one frame. The app's Tk timer drives this; it never waits or takes focus."""
+        if not self.visible and self.notices:
+            self.open_notice()
         if not self.visible or not self.handle:
             return
         now = time.monotonic()
@@ -205,10 +223,11 @@ class RecordingOverlay:
         if theme.motion_enabled():
             self.present.update(0 if leaving else 1, step)
             self.wide.update(self.widths.get(self.phase, self.wide.value), step)
+            self.high.update(self.tall, step)
             self.mark.update(1, step)
         else:
             self.present.value, self.mark.value = 0 if leaving else 1, 1
-            self.wide.value = self.widths.get(self.phase, self.wide.value)
+            self.wide.value, self.high.value = self.widths.get(self.phase, self.wide.value), self.tall
         if leaving and self.present.value < .02:
             self.remove()
             return
@@ -227,13 +246,13 @@ class RecordingOverlay:
         draw = ImageDraw.Draw(image)
         present, middle = self.present.value, size[0] / 2
         half = self.wide.value * zoom / 2
-        tall = self.tall * zoom
+        tall = self.high.value * zoom
         if self.notch:
             # Drop from the screen edge; overshoot stretches the tab instead of detaching it.
             bottom, top, radius = tall * present, -tall, 12 * zoom
         else:
-            top = (self.MARGIN + (1 - present) * 12) * zoom
-            bottom, radius = top + tall, tall / 2
+            bottom = size[1] - (self.MARGIN - (1 - present) * 12) * zoom
+            top, radius = bottom - tall, min(tall / 2, 22 * zoom)
         for spread in range(6, 0, -1):
             grow = spread * 1.6 * zoom
             draw.rounded_rectangle((middle - half - grow, top - grow + 2 * zoom, middle + half + grow, bottom + grow + 2 * zoom),
@@ -259,6 +278,9 @@ class RecordingOverlay:
                       fill=mix(face, "#6fc6a9", appear), width=round(2.2 * zoom), joint="curve")
         elif self.phase == "error":
             draw.text((middle, center), self.message, font=self.font, fill=mix(face, "#f0b8ae", appear), anchor="mm")
+        elif self.phase == "notice":
+            draw.text((middle, center - 11 * zoom), self.title, font=self.font, fill=mix(face, "#6fc6a9", appear), anchor="mm")
+            draw.text((middle, center + 10 * zoom), self.text, font=self.large, fill=mix(face, self.CREAM, appear), anchor="mm")
         return image.resize((self.width, self.height), Image.Resampling.BOX)
 
     def draw_wave(self, draw, middle, center, zoom):

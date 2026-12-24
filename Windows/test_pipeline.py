@@ -1,3 +1,4 @@
+from concurrent.futures import Future
 import unittest
 from unittest.mock import patch
 
@@ -60,6 +61,23 @@ class PipelineTests(unittest.TestCase):
     def test_edit_failure_does_not_return_instruction_as_replacement(self, _):
         with self.assertRaises(ProviderError):
             process_text("make shorter", Settings(edit_mode=True), "test", Snapshot(selected="Synthetic"), "Global")
+
+    @patch("pipeline.cleanup", return_value="Clean")
+    def test_smart_format_is_off_where_line_breaks_are_unsafe(self, cleanup):
+        for settings, snapshot, expected in ((Settings(), Snapshot(), True), (Settings(), Snapshot(terminal=True), False),
+                                             (Settings(insertion_method="Unicode typing"), Snapshot(), False)):
+            process_text("raw text", settings, "test", snapshot, "Global")
+            self.assertIs(cleanup.call_args.kwargs["smart_format"], expected)
+
+    @patch("pipeline.CONTEXT_WAIT", 0)
+    @patch("pipeline.cleanup", return_value="Clean")
+    def test_unfinished_screenshot_summary_never_delays_text(self, cleanup):
+        summary = Future()
+        process_text("raw text", Settings(), "test", Snapshot(nearby="near", image="x", summary=summary), "Global")
+        self.assertEqual(cleanup.call_args.kwargs["context"], "near")
+        summary.set_result("summary")
+        process_text("raw text", Settings(), "test", Snapshot(nearby="near", image="x", summary=summary), "Global")
+        self.assertEqual(cleanup.call_args.kwargs["context"], "summary")
 
     @patch("pipeline.cleanup")
     def test_macro_does_not_call_cleanup(self, cleanup):

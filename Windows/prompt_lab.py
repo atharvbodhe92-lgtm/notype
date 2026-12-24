@@ -9,6 +9,7 @@ from tkinter import filedialog, ttk
 
 from PIL import Image
 
+from dictionary import terms
 from provider import ProviderError, cleanup, summarize_context
 import theme
 from theme import SANS, px
@@ -65,9 +66,10 @@ class PromptLab:
         sample = self.sample.get("1.0", "end-1c")
         context = self.context.get("1.0", "end-1c")
         model = self.app.options["cleanup_model"].get()
-        vocabulary = self.app.vocabulary.get("1.0", "end-1c")
+        vocabulary = "\n".join(terms(self.app.vocabulary.get("1.0", "end-1c")))
         prompt = self.app.prompt.get("1.0", "end-1c")
-        self.run(lambda: cleanup(sample, key, base, model, vocabulary=vocabulary, context=context, custom_prompt=prompt))
+        self.run(lambda: cleanup(sample, key, base, model, vocabulary=vocabulary, context=context, custom_prompt=prompt,
+                                 smart_format=self.app.options["smart_format"].get()))
 
     def test_image(self):
         selected = filedialog.askopenfilename(parent=self.window, filetypes=[("Images", "*.png *.jpg *.jpeg *.webp")])

@@ -32,7 +32,9 @@ the notification area, reopened from the tray, or quit entirely.
 - **Ctrl+Alt+V** sends the most recent successful transcription again.
 
 Change or disable shortcuts in General settings. The shortcut recorder supports
-individual modifier sides and modifier-only shortcuts such as Right Ctrl. Use
+individual modifier sides, modifier-only shortcuts such as Right Ctrl, and the
+middle and side mouse buttons, alone or with modifiers. A button used this way
+stops doing its usual job, such as Back, while Notype runs. Use
 double-tap locking to keep a hold recording running or extend the hold shortcut
 into a toggle shortcut. A configurable start delay helps avoid accidental starts.
 The recording overlay shows your voice level, elapsed time, processing and whether
@@ -47,6 +49,16 @@ vocabulary and cleanup prompts, use voice macros, route speech to running apps,
 and submit with a spoken “press enter” when enabled. Automatic Edit Mode
 transforms highlighted text with a spoken instruction. Manual Edit Mode uses
 an additional modifier. Failed edits leave the original selection intact.
+
+Format by meaning lays out spoken lists, paragraphs, times and amounts. It is
+off in terminals and with Unicode typing, where line breaks are unsafe. Learn
+from my corrections (on by default, in Voice Profile) adds spellings you fix in
+newly inserted text to your vocabulary: capitalized words after one fix, others
+after two. The recording overlay shows each new word as it is added. Write
+`heard => Correct` in the vocabulary to always replace a spelling.
+
+Voice Profile (on by default) shows your most used words, speaking pace, busiest
+hour, and the spellings learned from your corrections.
 
 ## Providers and input
 
@@ -77,13 +89,27 @@ available through Paste Again. Elevated applications may need manual copying.
 ## Typewriter
 
 The Letters page keeps a local library of paper letters, each with a 3,000-glyph
-limit. Speak into a letter to compose prose, headings, tables and diagrams. Use
+limit. Speak into a letter to compose prose, headings, tables and diagrams: say
+“draw a flowchart of…” or “make a table of…” and it is sketched on the page. Use
 strike-through or erase correction, paper formats and tones, ink, ribbon, scale,
 margins, stamps and flowers. The desk includes a typewriter machine, sound and
 bell controls, lamp settings, a floating quick-letter widget, search and Recently
 Deleted. Letters autosave locally, and can be copied, backed up, restored,
 imported from a Mac Typewriter JSON backup, and exported to text, PDFs and
 paper or story images.
+
+Notype never types into a window you moved to while it was working. It holds the
+text and shows "You switched windows"; Paste Again inserts it where you are now.
+
+Ask Notype (Ctrl+Shift+Alt+Space) takes a spoken request: "reply that I'll be
+late", "turn this into a table", or "find what I said about the budget". Select
+text first to work on it. A draft appears for you to edit, insert or discard.
+Notype never sends anything itself. Find searches your run log.
+
+Changes of mind are resolved as you speak: "Tuesday, no wait, Thursday" becomes
+"Thursday", and "scratch that" removes the last statement. Match each app's tone
+keeps chats relaxed, email complete and code precise. Write Hindi in English
+letters keeps mixed speech as "kal milte hain".
 
 ## Privacy and local storage
 
@@ -94,11 +120,23 @@ paper or story images.
   context go directly to the configured text provider. The warm-microphone option
   explicitly keeps your selected input stream open between recordings, discarding
   idle frames. It may affect Bluetooth playback and battery life.
+- Dictations over about 15 seconds are sent in parts at pauses while you are still
+  speaking. Optional screenshot context is also sent while you speak. Cancelling
+  a recording cannot recall parts already sent.
+- Learning from corrections is on by default. It reads the field you dictated into for up to 90 seconds,
+  or until you leave it. The text stays in memory; only the corrected spelling is
+  saved, and it is sent to your providers with the rest of your vocabulary.
+- About you, in Voice Profile, is sent with each dictation to your cleanup provider. It is empty until you
+  write something. Ask Notype sends your request and any selected text to the same provider.
+- The voice profile is on by default. It stores word counts, totals and learned spellings, never
+  sentences or audio. It is encrypted for your Windows user (DPAPI) and never sent
+  anywhere. Clear profile deletes it, and turning it off offers to.
 - Dictation history stays in memory by default. Optional saved Run log entries use
   Windows user encryption (DPAPI) at `%LOCALAPPDATA%\Notype`. Audio and captured
   context are retained only when independently enabled. Older retained audio and
   screenshots are trimmed to bound storage. Run log supports raw/result copying,
-  playback, retry, individual deletion and clearing all history.
+  playback, retry, individual deletion and clearing all history. Turning saving or
+  retention off offers to delete what was already stored.
 - User-authored Typewriter letters are locally autosaved. Preferences, user-entered
   prompts and vocabulary live under `%LOCALAPPDATA%\Notype`.
 - The optional playback-mute setting restores the audio state Notype changed when
