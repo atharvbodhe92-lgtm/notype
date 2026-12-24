@@ -200,7 +200,14 @@ def parse_composition(response):
             rows = item.get("rows", [])
             if isinstance(columns, list) and isinstance(rows, list) and columns:
                 block["columns"] = [latinize(loose(value))[:100] for value in columns[:8]]
-                block["rows"] = [[latinize(loose(value))[:200] for value in row[:8]] for row in rows[:30] if isinstance(row, list)]
+                count = len(block["columns"])
+                for row in rows[:30]:
+                    if not isinstance(row, list):
+                        continue
+                    cells = [latinize(loose(value))[:200].strip() for value in row[:count]]
+                    cells.extend([""] * (count - len(cells)))
+                    if any(cells):
+                        block["rows"].append(cells)
                 pieces.append(block)
         elif kind == "diagram":
             nodes = item.get("nodes", [])
